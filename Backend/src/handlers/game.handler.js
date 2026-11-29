@@ -1,67 +1,215 @@
 import { Room } from "../models/room.model.js";
-import { Submission } from "../models/submission.model.js";
+import { generateQuestion } from "../services/aiQuestionGenerator.js";
 import { compileAndBroadcastLeaderboard } from "../services/leaderBoard.service.js";
 
-// System Design has no automated test cases, so it earns no AI base score.
-// Legacy rooms stored free-text topics (e.g. 'Arrays'); only an explicit
-// 'system-design' value disables the DSA scoring path.
-const isDsaMode = (topic) => String(topic || "dsa").toLowerCase() !== "system-design";
+// Tracks active build phase timers: Map<inviteCode, NodeJS.Timeout>
+const activeBuildTimers = new Map();
+
+const clearBuildTimer = (inviteCode) => {
+  if (activeBuildTimers.has(inviteCode)) {
+    clearTimeout(activeBuildTimers.get(inviteCode));
+    activeBuildTimers.delete(inviteCode);
+  }
+};
+
+const buildFallbackQuestion = (topic, difficulty) => ({
+  title: "Fallback Problem",
+  prompt: "Write a function that adds two numbers.",
+  constraints: "Two integers are provided as input.",
+  timeLimitMs: 10000,
+  topic,
+  difficulty,
+  testCases: [{ input: "1 2", expectedOutput: "3", isHidden: false, weight: 10 }],
+});
+
+const buildPitchPayload = (room) => {
+  const activePlayer = room.participants[room.currentTurnIndex];
+  if (!activePlayer) return null;
+
+  const userId = activePlayer.userId.toString();
+  return {
+    activePlayerId: userId,
+    activeUsername: activePlayer.username,
+    hostId: room.hostId.toString(),
+    question: room.roundQuestions?.[userId] || null,
+    submission: room.roundSubmissions?.[userId] || { code: "", canvas: "[]" },
+    explainTimeSec: Math.max(30, Number(room.settings?.explainTimeSec) || 90),
+    currentRound: room.currentRound,
+    currentTurnIndex: room.currentTurnIndex,
+    totalPlayers: room.participants.length,
+  };
+};
+
+const broadcastPitchPhase = (io, room) => {
+  const payload = buildPitchPayload(room);
+  if (payload) io.to(room.inviteCode).emit("pitch-phase-started", payload);
+};
+
+const startPitchPhase = async (io, room) => {
+  room.matchState = "pitch_phase";
+  room.currentTurnIndex = 0;
+  room.activePlayerId = room.participants[0]?.userId || null;
+  room.currentJudgingScores = {};
+  room.markModified("currentJudgingScores");
+  await room.save();
+  broadcastPitchPhase(io, room);
+};
+
+// Helper: Force end build phase (timer expired)
+const forceEndBuildPhase = async (io, inviteCode) => {
+  try {
+    const room = await Room.findOne({ inviteCode });
+    if (!room || room.matchState !== "build_phase") return;
+
+    // For anyone who did not submit, save a blank payload.
+    room.participants.forEach((p) => {
+      const uid = p.userId.toString();
+      if (!room.roundSubmissions[uid]) {
+        room.roundSubmissions[uid] = { code: "// Time expired", canvas: "[]" };
+      }
+    });
+    room.markModified("roundSubmissions");
+    await room.save();
+
+    await startPitchPhase(io, room);
+  } catch (err) {
+    console.error("❌ forceEndBuildPhase error:", err.message);
+  }
+};
+
+// Generates one question per player, stores them privately and starts the timer.
+// Exported so the lobby launch handler can start the first build phase too.
+export const beginBuildPhase = async (io, inviteCode) => {
+  const room = await Room.findOne({ inviteCode });
+  if (!room) throw new Error("Room not found");
+  if (!["waiting", "build_phase", "pitch_phase"].includes(room.matchState)) {
+    throw new Error("Cannot start build phase right now");
+  }
+  if (!room.participants?.length) throw new Error("Room has no players");
+
+  const topic = String(room.settings?.topic || "dsa").toLowerCase() === "system-design"
+    ? "system-design"
+    : "dsa";
+  const difficulty = ["easy", "medium", "hard"].includes(room.settings?.difficulty)
+    ? room.settings.difficulty
+    : "medium";
+  const durationSec = Math.max(30, Number(room.settings?.codeTimeSec) || 180);
+
+  room.matchState = "build_phase";
+  room.roundQuestions = {};
+  room.roundSubmissions = {};
+  room.currentJudgingScores = {};
+  room.currentTurnIndex = 0;
+  room.activePlayerId = null;
+  room.buildPhaseStartedAt = new Date();
+  room.participants.forEach((p) => { p.isReady = false; });
+
+  room.markModified("roundQuestions");
+  room.markModified("roundSubmissions");
+  room.markModified("currentJudgingScores");
+
+  // Generate a unique question per player (sequentially to stay inside provider limits).
+  for (const p of room.participants) {
+    try {
+      room.roundQuestions[p.userId.toString()] = await generateQuestion(topic, difficulty);
+    } catch (err) {
+      console.error(`Failed to generate question for ${p.username}:`, err.message);
+      room.roundQuestions[p.userId.toString()] = buildFallbackQuestion(topic, difficulty);
+    }
+  }
+
+  room.markModified("roundQuestions");
+  await room.save();
+
+  // Send each player their SPECIFIC question privately.
+  // RemoteSocket only exposes socket.data (see utils/socket.js), not socket.user.
+  const sockets = await io.in(inviteCode).fetchSockets();
+  const socketsByUser = new Map(sockets.map((s) => [String(s.data?.userId), s]));
+
+  for (const p of room.participants) {
+    const playerSocket = socketsByUser.get(String(p.userId));
+    if (playerSocket) {
+      playerSocket.emit("build-phase-started", {
+        question: room.roundQuestions[p.userId.toString()],
+        durationSec,
+        currentRound: room.currentRound,
+      });
+    }
+  }
+
+  // Start the backend timer fallback.
+  clearBuildTimer(inviteCode);
+  const timer = setTimeout(async () => {
+    console.log(`⏰ Timer expired for room ${inviteCode}. Forcing phase end.`);
+    activeBuildTimers.delete(inviteCode);
+    await forceEndBuildPhase(io, inviteCode);
+  }, durationSec * 1000);
+
+  activeBuildTimers.set(inviteCode, timer);
+  return room;
+};
 
 export const registerGameHandlers = (io, socket) => {
 
-  // 1. Transition: Coding -> Explaining
-  socket.on("submit-code-turn", async (payload, callback) => {
+  // 1. START BUILD PHASE
+  socket.on("start-build-phase", async (payload, callback) => {
     try {
-      const { inviteCode } = payload;
-      const room = await Room.findOne({ inviteCode });
+      const { inviteCode } = payload || {};
+      if (!inviteCode) return callback?.({ success: false, error: "inviteCode is required" });
+
+      const room = await Room.findOne({ inviteCode: inviteCode.toUpperCase() });
       if (!room) return callback?.({ success: false, error: "Room not found" });
-      if (room.matchState !== "coding") return callback?.({ success: false, error: "Not in coding phase" });
-
-      // The AI Base Score is already calculated and saved to Submission by the HTTP endpoint.
-      // We fetch the most recent submission for this active player to get the score.
-      // System Design rounds have no test cases, so the AI base score stays 0.
-      let aiScore = 0;
-      if (isDsaMode(room.settings?.topic)) {
-        const latestSubmission = await Submission.findOne({
-          roomId: inviteCode,
-          userId: room.activePlayerId
-        }).sort({ createdAt: -1 });
-
-        aiScore = latestSubmission ? (latestSubmission.testsPassed * 10) : 0; // 10 points per test
+      if (room.hostId.toString() !== socket.user._id.toString()) {
+        return callback?.({ success: false, error: "Only the host can start the build phase" });
+      }
+      if (!["waiting", "pitch_phase"].includes(room.matchState)) {
+        return callback?.({ success: false, error: "Cannot start build phase right now" });
       }
 
-      room.matchState = "explaining";
-      room.activePlayerAiScore = aiScore;
-      await room.save();
-
-      io.to(inviteCode).emit("phase-changed", {
-        matchState: "explaining",
-        aiScore,
-        activePlayerId: room.activePlayerId
-      });
-
+      await beginBuildPhase(io, room.inviteCode);
       callback?.({ success: true });
     } catch (err) {
       callback?.({ success: false, error: err.message });
     }
   });
 
-  // 2. Transition: Explaining -> Judging
-  socket.on("start-judging-phase", async (payload, callback) => {
+  // 2. SUBMIT BUILD
+  socket.on("submit-build", async (payload, callback) => {
     try {
-      const { inviteCode } = payload;
+      const { inviteCode, code, canvas } = payload || {};
       const room = await Room.findOne({ inviteCode });
-      if (!room) return callback?.({ success: false, error: "Room not found" });
-      if (room.matchState !== "explaining") return callback?.({ success: false, error: "Not in explaining phase" });
+      if (!room || room.matchState !== "build_phase") {
+        return callback?.({ success: false, error: "Build phase is not active" });
+      }
 
-      room.matchState = "judging";
-      room.currentJudgingScores = {}; // Reset for the new judging phase
+      const userId = socket.user._id.toString();
+      const participant = room.participants.find((p) => p.userId.toString() === userId);
+      if (!participant) return callback?.({ success: false, error: "Player not in room" });
+
+      // Idempotent: auto-submit can race the manual submit, and only the first
+      // payload should count.
+      if (room.roundSubmissions?.[userId]) {
+        return callback?.({ success: true, alreadySubmitted: true });
+      }
+
+      room.roundSubmissions[userId] = {
+        code: typeof code === "string" ? code : "",
+        canvas: typeof canvas === "string" ? canvas : "[]",
+      };
+      room.markModified("roundSubmissions");
+      participant.isReady = true;
       await room.save();
 
-      io.to(inviteCode).emit("phase-changed", {
-        matchState: "judging",
-        activePlayerId: room.activePlayerId
+      io.to(room.inviteCode).emit("player-submitted-build", {
+        userId,
+        username: socket.user.username,
       });
+
+      const allSubmitted = room.participants.every((p) => p.isReady);
+      if (allSubmitted) {
+        clearBuildTimer(room.inviteCode);
+        await startPitchPhase(io, room);
+      }
 
       callback?.({ success: true });
     } catch (err) {
@@ -69,44 +217,136 @@ export const registerGameHandlers = (io, socket) => {
     }
   });
 
-  // 3. Submit Judging Scores
+  // 3. NEXT PITCH
+  socket.on("next-pitch", async (payload, callback) => {
+    try {
+      const { inviteCode } = payload || {};
+      const room = await Room.findOne({ inviteCode });
+      if (!room || room.matchState !== "pitch_phase") {
+        return callback?.({ success: false, error: "Pitch phase is not active" });
+      }
+      if (room.hostId.toString() !== socket.user._id.toString()) {
+        return callback?.({ success: false, error: "Only host can advance" });
+      }
+
+      const nextIndex = room.currentTurnIndex + 1;
+      if (nextIndex >= room.participants.length) {
+        room.currentRound += 1;
+
+        if (room.currentRound > (Number(room.settings?.rounds) || 3)) {
+          room.matchState = "finished";
+          room.activePlayerId = null;
+          room.currentTurnIndex = 0;
+          room.currentJudgingScores = {};
+          room.markModified("currentJudgingScores");
+          clearBuildTimer(room.inviteCode);
+          await room.save();
+          await compileAndBroadcastLeaderboard(io, room.inviteCode);
+        } else {
+          room.matchState = "waiting";
+          room.currentTurnIndex = 0;
+          room.activePlayerId = null;
+          room.currentJudgingScores = {};
+          room.markModified("currentJudgingScores");
+          room.participants.forEach((p) => {
+            p.isReady = p.userId.toString() === room.hostId.toString();
+          });
+          await room.save();
+          io.to(room.inviteCode).emit("round-ended", { currentRound: room.currentRound });
+        }
+      } else {
+        room.currentTurnIndex = nextIndex;
+        room.activePlayerId = room.participants[nextIndex].userId;
+        room.currentJudgingScores = {};
+        room.markModified("currentJudgingScores");
+        await room.save();
+        broadcastPitchPhase(io, room);
+      }
+
+      callback?.({ success: true });
+    } catch (err) {
+      callback?.({ success: false, error: err.message });
+    }
+  });
+
+  // 4. SUBMIT JUDGING SCORES
   socket.on("submit-judging-scores", async (payload, callback) => {
     try {
-      const { inviteCode, scores } = payload; // scores is an object: { targetUserId: points }
+      const { inviteCode, scores } = payload || {};
       const room = await Room.findOne({ inviteCode });
-      if (!room) return callback?.({ success: false, error: "Room not found" });
-      if (room.matchState !== "judging") return callback?.({ success: false, error: "Not in judging phase" });
+      if (!room || room.matchState !== "pitch_phase") {
+        return callback?.({ success: false, error: "Pitch phase is not active" });
+      }
+      if (!room.activePlayerId) return callback?.({ success: false, error: "No active player" });
 
       const judgeId = socket.user._id.toString();
-
-      // Prevent the active player from judging themselves
-      if (judgeId === room.activePlayerId.toString()) {
-        return callback?.({ success: false, error: "You cannot judge yourself" });
+      const activePlayerId = room.activePlayerId.toString();
+      if (judgeId === activePlayerId) {
+        return callback?.({ success: false, error: "Cannot judge yourself" });
+      }
+      if (!scores || typeof scores !== "object" || Array.isArray(scores)) {
+        return callback?.({ success: false, error: "Invalid scores payload" });
       }
 
-      // Validate they distributed exactly 100 points (optional but recommended)
-      const totalPoints = Object.values(scores).reduce((a, b) => a + b, 0);
+      const totalPoints = Object.values(scores).reduce((sum, value) => sum + Number(value || 0), 0);
       if (totalPoints !== 100) {
         return callback?.({ success: false, error: "You must distribute exactly 100 points" });
       }
 
-      // Save the judge's scores
       const currentScores = room.currentJudgingScores || {};
+      if (currentScores[judgeId]) {
+        return callback?.({ success: false, error: "You already submitted scores" });
+      }
+
       currentScores[judgeId] = scores;
       room.currentJudgingScores = currentScores;
-      room.markModified('currentJudgingScores'); // Tell Mongoose the Mixed type changed
-
+      room.markModified("currentJudgingScores");
       await room.save();
 
-      // Check if all eligible judges have submitted
-      const eligibleJudges = room.participants.filter(p => p.userId.toString() !== room.activePlayerId.toString());
-      const submittedJudges = Object.keys(currentScores).filter(id => id !== room.activePlayerId.toString());
+      const eligibleJudges = room.participants.filter(
+        (p) => p.userId.toString() !== activePlayerId
+      );
+      const submittedJudges = Object.keys(currentScores).filter((id) => id !== activePlayerId);
 
-      io.to(inviteCode).emit("judge-submitted", { judgeId, submittedCount: submittedJudges.length, totalJudges: eligibleJudges.length });
+      io.to(room.inviteCode).emit("judge-submitted", {
+        submittedCount: submittedJudges.length,
+        totalJudges: eligibleJudges.length,
+      });
 
-      // If all judges have submitted, tally the scores and advance the turn
-      if (submittedJudges.length === eligibleJudges.length) {
-        await tallyScoresAndAdvanceTurn(io, room);
+      if (submittedJudges.length >= eligibleJudges.length) {
+        const activePlayer = room.participants.find(
+          (p) => p.userId.toString() === activePlayerId
+        );
+
+        let totalPeerPoints = 0;
+        let judgeCount = 0;
+        Object.values(currentScores).forEach((judgeScores) => {
+          const points = Number(judgeScores[activePlayerId] || 0);
+          if (points > 0) {
+            totalPeerPoints += points;
+            judgeCount += 1;
+          }
+        });
+
+        const avgPeerScore = judgeCount > 0 ? totalPeerPoints / judgeCount : 0;
+        const aiScore = String(room.settings?.topic || "").toLowerCase() === "dsa" ? 50 : 0;
+        const finalScore = aiScore + avgPeerScore;
+
+        if (activePlayer) {
+          activePlayer.currentRoundScore = finalScore;
+          activePlayer.totalMatchScore += finalScore;
+        }
+
+        room.currentJudgingScores = {};
+        room.markModified("currentJudgingScores");
+        await room.save();
+
+        io.to(room.inviteCode).emit("pitch-results", {
+          activePlayerId,
+          aiScore,
+          peerScore: avgPeerScore,
+          totalMatchScore: activePlayer?.totalMatchScore || 0,
+        });
       }
 
       callback?.({ success: true });
@@ -115,67 +355,49 @@ export const registerGameHandlers = (io, socket) => {
     }
   });
 
-  // Helper: Tally scores and advance
-  const tallyScoresAndAdvanceTurn = async (io, room) => {
-    const inviteCode = room.inviteCode;
-    const activePlayer = room.participants.find(p => p.userId.toString() === room.activePlayerId.toString());
-    const currentScores = room.currentJudgingScores || {};
+  // 5. STATE RECOVERY (late joiners / refreshes)
+  socket.on("request-build-state", async (payload, callback) => {
+    try {
+      const { inviteCode } = payload || {};
+      const room = await Room.findOne({ inviteCode });
+      if (!room) return callback?.({ success: false, error: "Room not found" });
 
-    let totalPeerPoints = 0;
-    let judgeCount = 0;
+      if (room.matchState === "build_phase") {
+        const userId = socket.user._id.toString();
+        const durationSec = Math.max(30, Number(room.settings?.codeTimeSec) || 180);
+        let remaining = durationSec;
 
-    // Aggregate points given to the active player
-    Object.values(currentScores).forEach(judgeScores => {
-      if (judgeScores[room.activePlayerId.toString()]) {
-        totalPeerPoints += judgeScores[room.activePlayerId.toString()];
-        judgeCount++;
+        if (room.buildPhaseStartedAt) {
+          const elapsed = (Date.now() - new Date(room.buildPhaseStartedAt).getTime()) / 1000;
+          remaining = Math.max(0, Math.round(durationSec - elapsed));
+        }
+
+        return callback?.({
+          success: true,
+          matchState: "build_phase",
+          question: room.roundQuestions?.[userId] || null,
+          durationSec: remaining,
+          hasSubmitted: Boolean(room.roundSubmissions?.[userId]),
+          currentRound: room.currentRound,
+        });
       }
-    });
 
-    const avgPeerScore = judgeCount > 0 ? (totalPeerPoints / judgeCount) : 0;
-    const finalRoundScore = room.activePlayerAiScore + avgPeerScore;
+      if (room.matchState === "pitch_phase") {
+        return callback?.({
+          success: true,
+          matchState: "pitch_phase",
+          pitch: buildPitchPayload(room),
+          currentRound: room.currentRound,
+        });
+      }
 
-    // Update active player's total score
-    activePlayer.currentRoundScore = finalRoundScore;
-    activePlayer.totalMatchScore += finalRoundScore;
-
-    // Capture the AI score before resetting it for the next turn.
-    const aiScore = room.activePlayerAiScore;
-
-    // Reset AI score for next turn
-    room.activePlayerAiScore = 0;
-
-    // Advance Turn
-    room.currentTurnIndex += 1;
-
-    if (room.currentTurnIndex >= room.participants.length) {
-      room.currentTurnIndex = 0;
-      room.currentRound += 1;
+      return callback?.({
+        success: true,
+        matchState: room.matchState,
+        currentRound: room.currentRound,
+      });
+    } catch (err) {
+      callback?.({ success: false, error: err.message });
     }
-
-    if (room.currentRound > room.settings.rounds) {
-      room.matchState = "finished";
-    } else {
-      room.matchState = "coding"; // Auto-advance to next player's coding phase
-      room.activePlayerId = room.participants[room.currentTurnIndex].userId;
-    }
-
-    await room.save();
-
-    io.to(inviteCode).emit("turn-results", {
-      activePlayerId: activePlayer.userId,
-      activeUsername: activePlayer.username,
-      aiScore, // The score before reset
-      peerScore: avgPeerScore,
-      finalRoundScore,
-      totalMatchScore: activePlayer.totalMatchScore,
-      nextMatchState: room.matchState,
-      nextActivePlayerId: room.activePlayerId
-    });
-
-    // Trigger the summary if the game is over
-    if (room.matchState === "finished") {
-      await compileAndBroadcastLeaderboard(io, inviteCode);
-    }
-  };
+  });
 };

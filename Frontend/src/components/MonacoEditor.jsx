@@ -12,7 +12,10 @@ export default function MonacoEditor({
   isMyTurn = false,
   turnStatus = 'waiting',
   onFinalSubmit,
-  isSubmitting = false 
+  isSubmitting = false,
+  // 🧱 Build-phase isolation: no live socket syncing.
+  isIsolated = false,
+  onMount
 }) {
   const editorRef = useRef(null)
   const isRemoteChange = useRef(false)
@@ -24,11 +27,13 @@ export default function MonacoEditor({
 
   const handleEditorMount = (editor) => {
     editorRef.current = editor
+    if (onMount) onMount(editor)
     if (!readOnly) editor.focus()
 
     editor.onDidChangeModelContent(() => {
       if (isRemoteChange.current) return
       if (readOnly) return
+      if (isIsolated) return
       const code = editor.getValue()
       socket.emit("code-change", { roomId, code })
     })
@@ -40,6 +45,8 @@ export default function MonacoEditor({
   }, [readOnly])
 
   useEffect(() => {
+    if (isIsolated) return
+
     socket.on("receive-code-change", (data) => {
       if (!editorRef.current) return
       isRemoteChange.current = true
@@ -49,11 +56,11 @@ export default function MonacoEditor({
       isRemoteChange.current = false
     })
     return () => socket.off("receive-code-change")
-  }, [roomId])
+  }, [roomId, isIsolated])
 
   // Reconnect / new joiner code resync
   useEffect(() => {
-    if (!roomId) return;
+    if (!roomId || isIsolated) return;
 
     const requestCodeSnapshot = () => {
       socket.emit("code-state-request", { roomId });
@@ -84,7 +91,7 @@ export default function MonacoEditor({
       socket.off("connect", requestCodeSnapshot);
       socket.off("code-state-response");
     };
-  }, [roomId]);
+  }, [roomId, isIsolated]);
 
   const handleRunCode = async () => {
     if (!editorRef.current || isRunning || readOnly) return
