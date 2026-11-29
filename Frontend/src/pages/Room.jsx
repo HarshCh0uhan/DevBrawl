@@ -300,7 +300,8 @@ export default function Room() {
       ? JSON.stringify(canvasRef.current.getSceneElements())
       : '[]';
 
-    socket.emit('submit-build', { inviteCode: roomCode, code, canvas }, (res) => {
+    const languageId = JUDGE0_LANGUAGES.javascript;
+    socket.emit('submit-build', { inviteCode: roomCode, code, canvas, languageId }, (res) => {
       if (res?.success) {
         hasSubmittedRef.current = true;
         setHasSubmittedBuild(true);
@@ -512,8 +513,9 @@ export default function Room() {
           <div className="flex flex-wrap items-center gap-2">
             <VoiceCall
               roomName={roomCode}
-              isActivePlayer={isActivePlayer}
-              isExplainingPhase
+              matchState={matchState}
+              activePlayerId={pitchData.activePlayerId}
+              myUserId={user?._id}
             />
             {isHost && (
               <button
