@@ -102,7 +102,6 @@ export const beginBuildPhase = async (io, inviteCode) => {
   room.currentJudgingScores = {};
   room.currentTurnIndex = 0;
   room.activePlayerId = null;
-  room.buildPhaseStartedAt = new Date();
   room.participants.forEach((p) => { p.isReady = false; });
 
   room.markModified("roundQuestions");
@@ -119,24 +118,17 @@ export const beginBuildPhase = async (io, inviteCode) => {
     }
   }
 
+  // The build timer starts after all prompts are ready, not during generation.
+  room.buildPhaseStartedAt = new Date();
   room.markModified("roundQuestions");
   await room.save();
 
-  // Send each player their SPECIFIC question privately.
-  // RemoteSocket only exposes socket.data (see utils/socket.js), not socket.user.
-  const sockets = await io.in(inviteCode).fetchSockets();
-  const socketsByUser = new Map(sockets.map((s) => [String(s.data?.userId), s]));
-
-  for (const p of room.participants) {
-    const playerSocket = socketsByUser.get(String(p.userId));
-    if (playerSocket) {
-      playerSocket.emit("build-phase-started", {
-        question: room.roundQuestions[p.userId.toString()],
-        durationSec,
-        currentRound: room.currentRound,
-      });
-    }
-  }
+  // Announce only the phase transition to the room. Each client requests its
+  // own question separately so no player's prompt is broadcast to competitors.
+  io.to(inviteCode).emit("build-phase-started", {
+    durationSec,
+    currentRound: room.currentRound,
+  });
 
   // Start the backend timer fallback.
   clearBuildTimer(inviteCode);
@@ -151,6 +143,42 @@ export const beginBuildPhase = async (io, inviteCode) => {
 };
 
 export const registerGameHandlers = (io, socket) => {
+
+  // Return only the authenticated participant's question and current timer.
+  socket.on("request-my-question", async (payload, callback) => {
+    try {
+      const inviteCode = payload?.inviteCode?.toUpperCase();
+      if (!inviteCode) return callback?.({ success: false, error: "inviteCode is required" });
+
+      const room = await Room.findOne({ inviteCode });
+      if (!room || room.matchState !== "build_phase") {
+        return callback?.({ success: false, error: "Build phase is not active" });
+      }
+
+      const userId = socket.user._id.toString();
+      if (!room.participants.some((p) => p.userId.toString() === userId)) {
+        return callback?.({ success: false, error: "Player not in room" });
+      }
+
+      const question = room.roundQuestions?.[userId];
+      if (!question) return callback?.({ success: false, error: "Question not ready yet" });
+
+      const durationSec = Math.max(30, Number(room.settings?.codeTimeSec) || 180);
+      const elapsedSec = room.buildPhaseStartedAt
+        ? Math.floor((Date.now() - new Date(room.buildPhaseStartedAt).getTime()) / 1000)
+        : 0;
+
+      callback?.({
+        success: true,
+        question,
+        durationSec: Math.max(0, durationSec - elapsedSec),
+        hasSubmitted: Boolean(room.roundSubmissions?.[userId]),
+        currentRound: room.currentRound,
+      });
+    } catch (err) {
+      callback?.({ success: false, error: err.message });
+    }
+  });
 
   // 1. START BUILD PHASE
   socket.on("start-build-phase", async (payload, callback) => {
