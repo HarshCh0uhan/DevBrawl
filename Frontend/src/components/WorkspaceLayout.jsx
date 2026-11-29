@@ -1,4 +1,4 @@
-import{ useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRoomStore } from '../store/roomStore';
 import CollaborativeCanvas from './ExcalidrawCanvas';
 import MonacoEditor from './MonacoEditor';
@@ -6,11 +6,22 @@ import api from '../utils/axios';
 import { JUDGE0_LANGUAGES } from '../constants/languages';
 
 export default function WorkspaceLayout({ viewMode, user, socket }) {
-  const [activePanel, setActivePanel] = useState('canvas');
+  const { roomCode, activeQuestion, activePlayerId, turnStatus, settings } = useRoomStore();
+  const topic = settings?.topic;
+
+  // Both panels always exist; the topic only decides which one is focused by
+  // default in split view. DSA starts on the editor, System Design on the canvas.
+  const [activePanel, setActivePanel] = useState(
+    () => (topic === 'system-design' ? 'canvas' : 'editor')
+  );
+
+  useEffect(() => {
+    setActivePanel(topic === 'system-design' ? 'canvas' : 'editor');
+  }, [topic]);
+
   const [selectedLanguage, setSelectedLanguage] = useState('javascript');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const { roomCode, activeQuestion, activePlayerId, turnStatus } = useRoomStore();
   const isMyTurn = String(activePlayerId) === String(user?._id);
   const shouldMountCanvas = viewMode === 'canvas' || (viewMode === 'split' && activePanel === 'canvas');
   const shouldMountEditor = viewMode === 'editor' || (viewMode === 'split' && activePanel === 'editor');

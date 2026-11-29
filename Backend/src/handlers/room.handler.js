@@ -3,6 +3,9 @@ import { Room } from "../models/room.model.js";
 import { cancelPendingLeave, hasLiveSocket, removeUserFromRoom } from "../utils/presence.js";
 import bcrypt from "bcryptjs";
 
+const ALLOWED_TOPICS = ["dsa", "system-design"];
+const ALLOWED_DIFFICULTIES = ["easy", "medium", "hard"];
+
 const toClientRoom = (room) => {
   const obj = typeof room.toJSON === "function" ? room.toJSON() : { ...room };
   delete obj.lastSummary;
@@ -121,6 +124,99 @@ export const registerRoomHandlers = (io, socket) => {
       io.to(code).emit("room-updated", { participants: room.participants });
       callback?.({ success: true, isReady: participant.isReady });
     } catch (err) {
+      callback?.({ success: false, error: err.message });
+    }
+  });
+
+  // Host-only lobby settings. Only editable while the room is still waiting.
+  socket.on("update-settings", async (payload, callback) => {
+    try {
+      const data = typeof payload === "string" ? JSON.parse(payload) : payload;
+      const inviteCode = (data?.inviteCode || socket.currentRoom || "").toUpperCase();
+      const incoming = data?.settings || {};
+
+      const room = await Room.findOne({ inviteCode });
+      if (!room) return callback?.({ success: false, error: "Room not found" });
+      if (room.hostId.toString() !== socket.user._id.toString()) {
+        return callback?.({ success: false, error: "Only the host can change settings" });
+      }
+      if (room.matchState !== "waiting") {
+        return callback?.({ success: false, error: "Cannot change settings after match starts" });
+      }
+
+      const current = room.settings && typeof room.settings.toObject === "function"
+        ? room.settings.toObject()
+        : { ...(room.settings || {}) };
+      const merged = { ...current };
+
+      // Reconcile legacy free-text topics (e.g. 'Arrays') to the DSA mode.
+      if (!ALLOWED_TOPICS.includes(String(merged.topic || "").toLowerCase())) {
+        merged.topic = "dsa";
+      }
+
+      if (incoming.topic !== undefined) {
+        const topic = String(incoming.topic).toLowerCase();
+        if (!ALLOWED_TOPICS.includes(topic)) {
+          return callback?.({ success: false, error: "Topic must be dsa or system-design" });
+        }
+        merged.topic = topic;
+      }
+
+      if (incoming.difficulty !== undefined) {
+        const difficulty = String(incoming.difficulty).toLowerCase();
+        if (!ALLOWED_DIFFICULTIES.includes(difficulty)) {
+          return callback?.({ success: false, error: "Difficulty must be easy, medium or hard" });
+        }
+        merged.difficulty = difficulty;
+      }
+
+      if (incoming.rounds !== undefined) {
+        const rounds = Number(incoming.rounds);
+        if (!Number.isFinite(rounds) || rounds < 1 || rounds > 5) {
+          return callback?.({ success: false, error: "Rounds must be between 1 and 5" });
+        }
+        merged.rounds = Math.round(rounds);
+      }
+
+      if (incoming.codeTimeSec !== undefined) {
+        const codeTimeSec = Number(incoming.codeTimeSec);
+        if (!Number.isFinite(codeTimeSec) || codeTimeSec < 30 || codeTimeSec > 600) {
+          return callback?.({ success: false, error: "Code time must be between 30 and 600 seconds" });
+        }
+        merged.codeTimeSec = Math.round(codeTimeSec);
+      }
+
+      if (incoming.explainTimeSec !== undefined) {
+        const explainTimeSec = Number(incoming.explainTimeSec);
+        if (!Number.isFinite(explainTimeSec) || explainTimeSec < 30 || explainTimeSec > 300) {
+          return callback?.({ success: false, error: "Explain time must be between 30 and 300 seconds" });
+        }
+        merged.explainTimeSec = Math.round(explainTimeSec);
+      }
+
+      if (incoming.maxPlayers !== undefined) {
+        const maxPlayers = Number(incoming.maxPlayers);
+        if (!Number.isFinite(maxPlayers) || maxPlayers < 2 || maxPlayers > 8) {
+          return callback?.({ success: false, error: "Max players must be between 2 and 8" });
+        }
+        if (maxPlayers < room.participants.length) {
+          return callback?.({ success: false, error: "Max players cannot be lower than the current roster" });
+        }
+        merged.maxPlayers = Math.round(maxPlayers);
+      }
+
+      room.settings = merged;
+      room.markModified("settings");
+      await room.save();
+
+      io.to(inviteCode).emit("room-updated", {
+        participants: room.participants,
+        settings: room.settings,
+      });
+
+      callback?.({ success: true, settings: room.settings });
+    } catch (err) {
+      console.error("❌ update-settings error:", err.message);
       callback?.({ success: false, error: err.message });
     }
   });

@@ -2,6 +2,11 @@ import { Room } from "../models/room.model.js";
 import { Submission } from "../models/submission.model.js";
 import { compileAndBroadcastLeaderboard } from "../services/leaderBoard.service.js";
 
+// System Design has no automated test cases, so it earns no AI base score.
+// Legacy rooms stored free-text topics (e.g. 'Arrays'); only an explicit
+// 'system-design' value disables the DSA scoring path.
+const isDsaMode = (topic) => String(topic || "dsa").toLowerCase() !== "system-design";
+
 export const registerGameHandlers = (io, socket) => {
 
   // 1. Transition: Coding -> Explaining
@@ -14,12 +19,16 @@ export const registerGameHandlers = (io, socket) => {
 
       // The AI Base Score is already calculated and saved to Submission by the HTTP endpoint.
       // We fetch the most recent submission for this active player to get the score.
-      const latestSubmission = await Submission.findOne({
-        roomId: inviteCode,
-        userId: room.activePlayerId
-      }).sort({ createdAt: -1 });
+      // System Design rounds have no test cases, so the AI base score stays 0.
+      let aiScore = 0;
+      if (isDsaMode(room.settings?.topic)) {
+        const latestSubmission = await Submission.findOne({
+          roomId: inviteCode,
+          userId: room.activePlayerId
+        }).sort({ createdAt: -1 });
 
-      const aiScore = latestSubmission ? (latestSubmission.testsPassed * 10) : 0; // 10 points per test
+        aiScore = latestSubmission ? (latestSubmission.testsPassed * 10) : 0; // 10 points per test
+      }
 
       room.matchState = "explaining";
       room.activePlayerAiScore = aiScore;
