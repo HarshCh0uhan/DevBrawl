@@ -110,6 +110,7 @@ Frontend (React + Vite)        Backend (Node.js + Express)
 | Match gets stuck in "judging" | Check if all judges submitted scores. If a judge disconnects, their score is forfeited. |
 | Private room password fails | Ensure `bcrypt.compare` is used. The `password` field has `select: false`, so `Room.findOne().select('+password')` is required. |
 | Spectators joining active match | The `join-room` handler checks `matchState !== "waiting"` and blocks non-participants. |
+| AlgoBlazer 404 on a catalog slug | The slug is soft-deleted; select another candidate and never retry the same slug in a loop. |
 | Brawl-Points double crediting | Leaderboard compilation uses an idempotent guard. Do not remove it. |
 | LiveKit mic is muted | The `VoiceCall.jsx` relies on `isExplainingPhase` and `isActivePlayer` props to auto-mute/unmute. |
 

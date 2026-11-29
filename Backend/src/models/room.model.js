@@ -35,6 +35,20 @@ const roomSchema = new mongoose.Schema({
     enum: ["waiting", "build_phase", "pitch_phase", "finished"],
     default: "waiting"
   },
+  phase: {
+    type: String,
+    enum: ["lobby", "dsa_coding", "dsa_explaining", "dsa_judging", "design_coding", "design_explaining", "design_judging", "finished"],
+    default: "lobby",
+  },
+  roundDeadline: { type: Date, default: null },
+  submissions: {
+    type: [{
+      userId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      questionId: { type: mongoose.Schema.Types.ObjectId, ref: "Question" },
+      submittedAt: Date,
+    }],
+    default: [],
+  },
   code:            { type: String, default: "" },
   isActive:        { type: Boolean, default: true },
   isPublic:        { type: Boolean, default: false },
@@ -51,6 +65,7 @@ const roomSchema = new mongoose.Schema({
   // Pitch phase state
   currentRound: { type: Number, default: 1 },
   currentTurnIndex:  { type: Number, default: 0 },
+  dsaTurnIndex: { type: Number, default: 0 },
   activePlayerId:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
 
   // Judging Data (resets for every pitcher)

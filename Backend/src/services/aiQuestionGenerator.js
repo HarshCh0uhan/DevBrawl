@@ -1,6 +1,7 @@
 import { generateStructuredJSON as groqGenerate, isGroqAvailable } from '../utils/groq.js';
 import { generateStructuredJSON as openrouterGenerate, isOpenRouterAvailable } from '../utils/openrouter.js';
 import { env } from '../config/env.js';
+import { getRandomProblem } from './algoblazer.service.js';
 
 const AI_PROVIDER = env.aiProvider;
 
@@ -89,7 +90,20 @@ const generateWithOpenRouter = async (topic, difficulty) => {
 
 // --- Main Export with Fallback Logic ---
 // Provider order: Groq → OpenRouter (Nemotron)
-export const generateQuestion = async (topic, difficulty = "medium") => {
+export const generateQuestion = async (topic, difficulty = "medium", problemOptions) => {
+  // AlgoBlazer is the DSA source; System Design prompts retain their existing
+  // AI generation flow.
+  if (String(topic).toLowerCase() !== "system-design") {
+    try {
+      return await getRandomProblem(problemOptions);
+    } catch (err) {
+      // AI is only a fallback when no catalog is available, not when an API
+      // error occurs for a selected catalog problem.
+      if (err.code !== "CATALOG_EMPTY") throw err;
+      console.error("[question] AlgoBlazer catalog empty, falling back to AI:", err.message);
+    }
+  }
+
   let providers;
   switch (AI_PROVIDER) {
     case 'groq':

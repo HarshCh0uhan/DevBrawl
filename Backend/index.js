@@ -5,6 +5,7 @@ import { initializeSocket } from "./src/utils/socket.js";
 import { connectDB } from "./src/config/db.js";
 import { env } from "./src/config/env.js";
 import mongoose from "mongoose";
+import { refreshCatalog } from "./src/services/algoblazer.service.js";
 
 const PORT = env.port;
 const server = createServer(app);
@@ -13,6 +14,10 @@ const io = initializeSocket(server);
 
 connectDB()
   .then(() => {
+    refreshCatalog().catch((err) => console.error("[algoblazer] initial refresh failed:", err.message));
+    setInterval(() => refreshCatalog().catch((err) => {
+      console.error("[algoblazer] daily refresh failed:", err.message);
+    }), 24 * 60 * 60 * 1000).unref();
     server.listen(PORT, () => {
       console.log(`⚙️ Server is running at port : ${PORT}`);
     });
