@@ -1,5 +1,6 @@
 import { generateQuestion } from "../services/aiQuestionGenerator.js";
 import { Question } from "../models/question.model.js";
+import { Room } from "../models/room.model.js";
 
 const sanitizeQuestion = (question) => ({
   _id: question._id,
@@ -36,14 +37,36 @@ const generateAndBroadcastQuestion = async (io, roomId, roundNumber, topic, diff
 export const registerQuestionHandlers = (io, socket) => {
 
   socket.on("start-round", async (payload) => {
-    const { inviteCode, roundNumber, topic, difficulty } = payload;
-    if (!inviteCode || !roundNumber || !topic) {
-      socket.emit("round-question-failed", { error: "inviteCode, roundNumber and topic are required" });
+    const { inviteCode, roundNumber } = payload || {};
+    if (!inviteCode) {
+      socket.emit("round-question-failed", { error: "inviteCode is required" });
       return;
     }
+
     const roomId = inviteCode.toUpperCase();
-    io.to(roomId).emit("round-question-generating", { roomId, roundNumber, topic, difficulty: difficulty || "medium" });
-    await generateAndBroadcastQuestion(io, roomId, roundNumber, topic, difficulty);
+    const room = await Room.findOne({ inviteCode: roomId });
+    if (!room) {
+      socket.emit("round-question-failed", { error: "Room not found" });
+      return;
+    }
+    if (room.hostId.toString() !== socket.user._id.toString()) {
+      socket.emit("round-question-failed", { error: "Only the host can start a round" });
+      return;
+    }
+
+    // The lobby settings are the single source of truth for topic and difficulty.
+    // Client-supplied values are ignored so the generated prompt can never drift
+    // away from the configuration everyone agreed to in the lobby.
+    const round = Number(roundNumber) || room.currentRound || 1;
+    const topic = String(room.settings?.topic || "dsa").toLowerCase() === "system-design"
+      ? "system-design"
+      : "dsa";
+    const difficulty = ["easy", "medium", "hard"].includes(room.settings?.difficulty)
+      ? room.settings.difficulty
+      : "medium";
+
+    io.to(roomId).emit("round-question-generating", { roomId, roundNumber: round, topic, difficulty });
+    await generateAndBroadcastQuestion(io, roomId, round, topic, difficulty);
   });
 
   // Removed regenerate-round-question handler completely.

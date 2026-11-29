@@ -1,12 +1,29 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
+import { useRoomStore } from '../store/roomStore';
 import { socket } from '../utils/socket';
+
+const ALLOWED_TOPICS = ['dsa', 'system-design'];
+
+const DEFAULT_MATCH_SETTINGS = {
+  topic: 'dsa',
+  difficulty: 'medium',
+  rounds: 3,
+  codeTimeSec: 180,
+  explainTimeSec: 90,
+};
+
+const TOPIC_LABELS = {
+  dsa: 'DSA / Algorithms',
+  'system-design': 'System Design',
+};
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
+  const setSettingsStore = useRoomStore((state) => state.setSettings);
 
   // --- LOBBY & FORM STATE ---
   const [room, setRoom] = useState(null);
@@ -22,6 +39,11 @@ export default function Dashboard() {
   const [isPrivate, setIsPrivate] = useState(false);
   const [roomPassword, setRoomPassword] = useState('');
   const [joinPassword, setJoinPassword] = useState('');
+  const [settings, setSettings] = useState(DEFAULT_MATCH_SETTINGS);
+  const [settingsError, setSettingsError] = useState('');
+  const settingsRef = useRef(DEFAULT_MATCH_SETTINGS);
+  const pendingSettingsRef = useRef({});
+  const settingsTimerRef = useRef(null);
 
   // Ensure Socket Handshake is Authenticated on Component Mount
   useEffect(() => {
@@ -47,10 +69,19 @@ export default function Dashboard() {
       );
     });
 
-    // 3. Ready-state changes are broadcast to the whole lobby
+    // 3. Ready-state changes and host settings are broadcast to the whole lobby
     socket.on("room-updated", (data) => {
       if (data.participants) {
         setParticipants(data.participants);
+      }
+      if (data.settings) {
+        const next = { ...settingsRef.current, ...data.settings };
+        if (!ALLOWED_TOPICS.includes(String(next.topic || '').toLowerCase())) {
+          next.topic = 'dsa';
+        }
+        settingsRef.current = next;
+        setSettings(next);
+        setSettingsStore(data.settings);
       }
     });
 
@@ -68,6 +99,29 @@ export default function Dashboard() {
     };
   }, [navigate]);
 
+  // Flush any pending settings save when the lobby unmounts.
+  useEffect(() => () => {
+    if (settingsTimerRef.current) clearTimeout(settingsTimerRef.current);
+  }, []);
+
+  const applyRoomResponse = (data) => {
+    setRoom(data);
+    setParticipants(data.participants || []);
+    setMatchState(data.matchState || 'waiting');
+
+    const incoming = data.settings || {};
+    const topic = String(incoming.topic || '').toLowerCase();
+    const normalized = {
+      ...DEFAULT_MATCH_SETTINGS,
+      ...incoming,
+      // Legacy rooms stored free-text topics; they play as DSA.
+      topic: ALLOWED_TOPICS.includes(topic) ? topic : 'dsa',
+    };
+    settingsRef.current = normalized;
+    setSettings(normalized);
+    setSettingsStore(normalized);
+  };
+
   // --- HANDLERS ---
   const handleCreateRoom = () => {
     setCreateError('');
@@ -84,9 +138,7 @@ export default function Dashboard() {
     }, (res) => {
       setIsCreating(false);
       if (res?.success) {
-        setRoom(res.data);
-        setParticipants(res.data.participants);
-        setMatchState(res.data.matchState || 'waiting');
+        applyRoomResponse(res.data);
       } else {
         setCreateError(res?.error || 'Failed to allocate room space');
       }
@@ -110,9 +162,7 @@ export default function Dashboard() {
       setIsJoining(false);
       if (res?.success) {
         // Stay in dashboard lobby mode, sync participant view metrics
-        setRoom(res.data);
-        setParticipants(res.data.participants);
-        setMatchState(res.data.matchState || 'waiting');
+        applyRoomResponse(res.data);
       } else {
         setJoinError(
           res?.error === "ROOM_PASSWORD_REQUIRED"
@@ -173,6 +223,35 @@ export default function Dashboard() {
   const maxPlayers = room?.settings?.maxPlayers ?? 6;
   const isLocked = matchState === 'in_progress';
 
+  const canEditSettings = isHost && !isLocked;
+  const topicValue = ALLOWED_TOPICS.includes(settings.topic) ? settings.topic : 'dsa';
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, Number(value) || min));
+
+  // Settings are applied optimistically, then persisted after a short debounce so
+  // dragging a timer slider does not fire a socket event on every pixel.
+  const pushSettings = (patch) => {
+    if (!canEditSettings || !room?.inviteCode) return;
+    setSettingsError('');
+
+    const next = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
+    pendingSettingsRef.current = { ...pendingSettingsRef.current, ...patch };
+    setSettings(next);
+    setSettingsStore(patch);
+
+    if (settingsTimerRef.current) clearTimeout(settingsTimerRef.current);
+    settingsTimerRef.current = setTimeout(() => {
+      const pending = pendingSettingsRef.current;
+      pendingSettingsRef.current = {};
+      socket.emit("update-settings", {
+        inviteCode: room.inviteCode,
+        settings: pending,
+      }, (res) => {
+        if (!res?.success) setSettingsError(res?.error || 'Could not save settings');
+      });
+    }, 350);
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-200 font-mono tracking-tight antialiased">
 
@@ -208,11 +287,12 @@ export default function Dashboard() {
       </header>
 
       {/* ─── MAIN HUB CONTAINER ─── */}
-      <main className="mx-auto max-w-4xl px-4 py-16">
+      <main className="mx-auto max-w-6xl px-4 py-16">
         {room ? (
 
-          /* ─── HI-FI LOBBY GRID VIEW ─── */
-          <div className="w-full max-w-2xl mx-auto bg-slate-900 border-4 border-slate-950 rounded-xl p-6 shadow-2xl">
+          /* ─── HI-FI LOBBY GRID VIEW + HOST SETTINGS SIDEBAR ─── */
+          <div className="w-full max-w-5xl mx-auto grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] items-start">
+          <div className="w-full bg-slate-900 border-4 border-slate-950 rounded-xl p-6 shadow-2xl">
 
             {/* TOP CONTROLS & META BAR */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b-4 border-slate-950 pb-4 mb-6 gap-4">
@@ -359,6 +439,110 @@ export default function Dashboard() {
                 </div>
               )}
             </div>
+          </div>
+
+          {/* ─── HOST-ONLY LOBBY SETTINGS ─── */}
+          <aside className="w-full rounded-xl border-4 border-slate-950 bg-slate-900 p-5 shadow-2xl">
+            <div className="border-b-4 border-slate-950 pb-3 mb-4 text-left">
+              <div className="text-xxs font-black text-slate-500 uppercase tracking-widest">MATCH_CONFIG</div>
+              <h3 className="text-lg font-black text-white uppercase tracking-tight">Lobby Settings</h3>
+              <p className="mt-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                {isHost ? 'Host controls · auto-saved' : 'Read-only · host controls this lobby'}
+              </p>
+            </div>
+
+            <div className="space-y-4 text-left">
+              <label className="block">
+                <span className="mb-1 block text-xxs font-black uppercase tracking-widest text-slate-500">Topic</span>
+                <select
+                  value={topicValue}
+                  onChange={(e) => pushSettings({ topic: e.target.value })}
+                  disabled={!canEditSettings}
+                  className="w-full rounded border-2 border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-slate-200 outline-none focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer uppercase"
+                >
+                  <option value="dsa">DSA / Algorithms</option>
+                  <option value="system-design">System Design</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-xxs font-black uppercase tracking-widest text-slate-500">Difficulty</span>
+                <select
+                  value={settings.difficulty}
+                  onChange={(e) => pushSettings({ difficulty: e.target.value })}
+                  disabled={!canEditSettings}
+                  className="w-full rounded border-2 border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-slate-200 outline-none focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer uppercase"
+                >
+                  <option value="easy">Easy</option>
+                  <option value="medium">Medium</option>
+                  <option value="hard">Hard</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-xxs font-black uppercase tracking-widest text-slate-500">Rounds</span>
+                <select
+                  value={settings.rounds}
+                  onChange={(e) => pushSettings({ rounds: Number(e.target.value) })}
+                  disabled={!canEditSettings}
+                  className="w-full rounded border-2 border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-slate-200 outline-none focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <option key={n} value={n}>{n} {n === 1 ? 'round' : 'rounds'}</option>
+                  ))}
+                </select>
+              </label>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="text-xxs font-black uppercase tracking-widest text-slate-500">Code Timer</span>
+                  <span className="text-xxs font-black text-blue-400">{clamp(settings.codeTimeSec, 30, 600)}s</span>
+                </div>
+                <input
+                  type="range"
+                  min="30"
+                  max="600"
+                  step="30"
+                  value={clamp(settings.codeTimeSec, 30, 600)}
+                  onChange={(e) => pushSettings({ codeTimeSec: Number(e.target.value) })}
+                  disabled={!canEditSettings}
+                  className="w-full accent-blue-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="text-xxs font-black uppercase tracking-widest text-slate-500">Explain Timer</span>
+                  <span className="text-xxs font-black text-blue-400">{clamp(settings.explainTimeSec, 30, 300)}s</span>
+                </div>
+                <input
+                  type="range"
+                  min="30"
+                  max="300"
+                  step="30"
+                  value={clamp(settings.explainTimeSec, 30, 300)}
+                  onChange={(e) => pushSettings({ explainTimeSec: Number(e.target.value) })}
+                  disabled={!canEditSettings}
+                  className="w-full accent-blue-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                />
+              </div>
+
+              {settingsError && (
+                <p className="rounded border border-red-900 bg-red-950/40 px-2 py-1.5 text-[10px] font-bold text-red-400">
+                  ERR: {settingsError}
+                </p>
+              )}
+            </div>
+
+            <p className="mt-4 border-t-2 border-slate-950 pt-3 text-[10px] leading-relaxed text-slate-500">
+              {topicValue === 'system-design'
+                ? 'System Design has no automated tests: the AI base score stays 0 and peers judge architecture + explanation.'
+                : 'DSA rounds earn 10 points per hidden test case, plus peer judging points.'}
+              <span className="mt-1 block text-slate-600">
+                Both the code editor and the canvas stay available in every mode.
+              </span>
+            </p>
+          </aside>
           </div>
         ) : (
 

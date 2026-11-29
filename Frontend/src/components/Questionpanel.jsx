@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { socket } from '../utils/socket'
 import api from '../utils/axios'
-import { TOPICS } from '../constants/topics'
+import { useRoomStore } from '../store/roomStore'
 
 // ─── Difficulty badge color mapping ─────────────────────────────────────────
 const DIFFICULTY_STYLES = {
@@ -10,17 +10,20 @@ const DIFFICULTY_STYLES = {
   hard: 'bg-red-500/10 text-red-400 border-red-500/30',
 }
 
-const DIFFICULTIES = ["easy", "medium", "hard"]
+const topicLabel = (topic) => {
+  const value = String(topic || '').toLowerCase()
+  if (value === 'system-design') return 'System Design'
+  if (value === 'dsa') return 'DSA'
+  return topic
+}
 
 export default function QuestionPanel({ roomId, isHost, roundNumber = 1 }) {
+  const { settings } = useRoomStore()
+
   // ── Question state ──────────────────────────────────────────────────────
   const [question, setQuestion] = useState(null)
   const [status, setStatus] = useState('idle')
   const [error, setError] = useState('')
-
-  // ── Host picker state ───────────────────────────────────────────────────
-  const [selectedTopic, setSelectedTopic] = useState(TOPICS[0])
-  const [selectedDifficulty, setSelectedDifficulty] = useState('medium')
 
   // ── Fetch Existing Question on Mount ────────────────────────────────────
   const fetchExistingQuestion = useCallback(async () => {
@@ -84,11 +87,13 @@ export default function QuestionPanel({ roomId, isHost, roundNumber = 1 }) {
 
   // ── Host Actions ────────────────────────────────────────────────────────
   const handleStartRound = () => {
+    // The server reads topic/difficulty from the lobby settings; these values
+    // are only a convenience mirror for older clients.
     socket.emit("start-round", {
       inviteCode: roomId,
       roundNumber,
-      topic: selectedTopic,
-      difficulty: selectedDifficulty,
+      topic: settings.topic,
+      difficulty: settings.difficulty,
     })
   }
 
@@ -113,45 +118,39 @@ export default function QuestionPanel({ roomId, isHost, roundNumber = 1 }) {
       {/* ─── HOST CONTROLS ─── */}
       {isHost && (
         <div className="border-b-2 border-slate-800 bg-slate-950/60 px-4 py-3 shrink-0 space-y-2.5">
-          <div className="flex gap-2">
-            <select
-              value={selectedTopic}
-              onChange={(e) => setSelectedTopic(e.target.value)}
-              disabled={isBusy || isLoading || status === 'ready'}
-              className="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs font-bold text-slate-200 outline-none focus:border-blue-500 disabled:opacity-50 cursor-pointer"
-            >
-              {TOPICS.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-
-            <select
-              value={selectedDifficulty}
-              onChange={(e) => setSelectedDifficulty(e.target.value)}
-              disabled={isBusy || isLoading || status === 'ready'}
-              className="rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs font-bold text-slate-200 outline-none focus:border-blue-500 disabled:opacity-50 cursor-pointer uppercase"
-            >
-              {DIFFICULTIES.map((d) => <option key={d} value={d}>{d}</option>)}
-            </select>
+          <div className="flex flex-wrap gap-1.5">
+            <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-xxs font-black uppercase tracking-wider text-slate-300">
+              {topicLabel(settings.topic)}
+            </span>
+            <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-xxs font-black uppercase tracking-wider text-slate-300">
+              {settings.difficulty}
+            </span>
+            <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-xxs font-black uppercase tracking-wider text-slate-300">
+              {settings.rounds} rounds
+            </span>
           </div>
 
-          <div className="flex gap-2">
-            {status !== 'ready' ? (
-              <button
-                onClick={handleStartRound}
-                disabled={isBusy || isLoading}
-                className={`flex-1 rounded py-2 text-xxs font-black uppercase tracking-wider transition ${
-                  isBusy || isLoading
-                    ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                    : 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
-                }`}
-              >
-                {isBusy ? 'Generating...' : '⚡ Start Round'}
-              </button>
-            ) : (
-              <div className="flex-1 rounded border border-slate-700 bg-slate-900 py-2 text-center text-xxs font-black uppercase tracking-wider text-slate-500">
-                🔒 Question locked for this round
-              </div>
-            )}
-          </div>
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            Configured in the lobby settings panel.
+          </p>
+
+          {status !== 'ready' ? (
+            <button
+              onClick={handleStartRound}
+              disabled={isBusy || isLoading}
+              className={`w-full rounded py-2 text-xxs font-black uppercase tracking-wider transition ${
+                isBusy || isLoading
+                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                  : 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
+              }`}
+            >
+              {isBusy ? 'Generating...' : '⚡ Start Round'}
+            </button>
+          ) : (
+            <div className="w-full rounded border border-slate-700 bg-slate-900 py-2 text-center text-xxs font-black uppercase tracking-wider text-slate-500">
+              🔒 Question locked for this round
+            </div>
+          )}
         </div>
       )}
 
@@ -179,7 +178,7 @@ export default function QuestionPanel({ roomId, isHost, roundNumber = 1 }) {
             </p>
             <p className="text-xs text-slate-600 max-w-[220px]">
               {isHost
-                ? 'Pick a topic and difficulty above, then start the round.'
+                ? 'Settings are configured in the lobby. Press Start Round when everyone is ready.'
                 : "The host hasn't started a round yet. Sit tight."}
             </p>
           </div>
@@ -227,7 +226,7 @@ export default function QuestionPanel({ roomId, isHost, roundNumber = 1 }) {
                   {question.difficulty}
                 </span>
                 <span className="text-xxs font-bold text-slate-500 uppercase tracking-wider px-2 py-0.5 rounded border border-slate-700 bg-slate-800/50">
-                  {question.topic}
+                  {topicLabel(question.topic)}
                 </span>
               </div>
               <h2 className="text-lg font-black text-slate-100 leading-snug">

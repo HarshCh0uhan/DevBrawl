@@ -22,7 +22,9 @@ const roomSchema = new mongoose.Schema({
     rounds: { type: Number, default: 3 },
     codeTimeSec: { type: Number, default: 180 },
     explainTimeSec: { type: Number, default: 90 },
-    topic: { type: String, default: 'Arrays' },
+    // Game mode. Legacy rooms stored free-text topics (e.g. 'Arrays'); those are
+    // treated as DSA by `isDsaMode()` in game.handler.js.
+    topic: { type: String, default: 'dsa' },
     difficulty: { type: String, enum: ['easy', 'medium', 'hard'], default: 'medium' },
     maxPlayers: { type: Number, default: 4 }
   },

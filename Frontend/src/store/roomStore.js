@@ -1,5 +1,14 @@
 import { create } from 'zustand';
 
+const DEFAULT_SETTINGS = {
+  topic: 'dsa',
+  difficulty: 'medium',
+  rounds: 3,
+  codeTimeSec: 180,
+  explainTimeSec: 90,
+  maxPlayers: 4,
+};
+
 const turnStatusFor = (matchState) => {
   if (matchState === 'coding') return 'turn_active';
   if (matchState === 'finished') return 'all_done';
@@ -13,6 +22,7 @@ export const useRoomStore = create((set) => ({
   participants: [],
   activeQuestion: null,
   currentRound: 1,
+  settings: { ...DEFAULT_SETTINGS },
 
   // Match State Machine (mirrors the server's room.matchState)
   matchState: 'waiting', // 'waiting' | 'coding' | 'explaining' | 'judging' | 'finished'
@@ -38,6 +48,7 @@ export const useRoomStore = create((set) => ({
     const matchState = roomData.matchState || 'waiting';
     const activePlayerId = roomData.activePlayerId ? String(roomData.activePlayerId) : null;
     const activePlayer = participants.find((p) => String(p.userId) === activePlayerId);
+    const incomingTopic = String(roomData.settings?.topic || '').toLowerCase();
 
     set({
       roomCode: roomData.inviteCode?.toUpperCase() || '',
@@ -50,6 +61,12 @@ export const useRoomStore = create((set) => ({
       activeUsername: activePlayer?.username || '',
       turnIndex: roomData.currentTurnIndex || 0,
       currentRound: roomData.currentRound || 1,
+      settings: {
+        ...DEFAULT_SETTINGS,
+        ...(roomData.settings || {}),
+        // Legacy rooms stored free-text topics; they play as DSA.
+        topic: ['dsa', 'system-design'].includes(incomingTopic) ? incomingTopic : 'dsa',
+      },
     });
   },
 
@@ -57,6 +74,9 @@ export const useRoomStore = create((set) => ({
   setParticipants: (list) => set({ participants: list, totalPlayers: list.length }),
   setActiveQuestion: (question) => set({ activeQuestion: question }),
   setCurrentRound: (n) => set({ currentRound: n }),
+  setSettings: (newSettings) => set((state) => ({
+    settings: { ...state.settings, ...(newSettings || {}) },
+  })),
 
   // Phase transition sync (phase-changed / turn-results from the judging engine)
   syncPhase: (data) => set((state) => {
@@ -109,6 +129,7 @@ export const useRoomStore = create((set) => ({
     participants: [],
     activeQuestion: null,
     currentRound: 1,
+    settings: { ...DEFAULT_SETTINGS },
     matchState: 'waiting',
     turnStatus: 'waiting',
     activePlayerId: null,

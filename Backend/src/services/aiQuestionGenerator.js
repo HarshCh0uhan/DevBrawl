@@ -36,8 +36,17 @@ const questionResponseSchema = {
   required: ["title", "promptLines", "constraintsLines", "timeLimitMs", "testCases"]
 };
 
-const buildUserPrompt = (topic, difficulty) => 
-  `Generate an interview coding challenge. Topic: ${topic}, Difficulty: ${difficulty}. Include exactly 5 test cases (2 sample cases with isHidden: false, 3 edge cases with isHidden: true).`;
+const buildUserPrompt = (topic, difficulty) => {
+  if (String(topic).toLowerCase() === "system-design") {
+    return `Generate a system design interview challenge. Difficulty: ${difficulty}.
+Describe a realistic production scenario (for example a feed, chat system, ride matching or rate limiter).
+The promptLines must describe the scenario, the functional requirements and the non-functional requirements.
+The constraintsLines must list scale and reliability constraints (traffic, storage, latency, availability).
+Include exactly 5 design checkpoints as test cases: each "input" states a scenario/scale, each "expectedOutput" states the key components, data model and tradeoffs a strong answer must cover. Set isHidden: false on the first 2 and true on the last 3.`;
+  }
+
+  return `Generate an interview coding challenge. Topic: ${topic}, Difficulty: ${difficulty}. Include exactly 5 test cases (2 sample cases with isHidden: false, 3 edge cases with isHidden: true).`;
+};
 
 const SYSTEM_PROMPT = `You are a strict technical problem writer for a competitive programming arena.
 Your output must be a single, raw, clean JSON object matching the provided schema.

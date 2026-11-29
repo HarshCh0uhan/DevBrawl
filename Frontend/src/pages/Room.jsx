@@ -30,6 +30,9 @@ export default function RoomPage() {
   const [passwordError, setPasswordError] = useState('');
   const roomPasswordRef = useRef('');
   const joinRoomRef = useRef(null);
+  // Apply the topic-aware default layout only once; reconnects must not override
+  // a view mode the player has since chosen manually.
+  const viewInitializedRef = useRef(false);
 
   // Match State Machine (mirrors the server's room.matchState)
   const [matchState, setMatchState] = useState('waiting');
@@ -67,6 +70,10 @@ export default function RoomPage() {
           store.initRoomSession(res.data);
           setMatchState(res.data.matchState || 'waiting');
           setActivePlayerId(res.data.activePlayerId ? String(res.data.activePlayerId) : null);
+          if (!viewInitializedRef.current) {
+            viewInitializedRef.current = true;
+            setViewMode(res.data.settings?.topic === 'system-design' ? 'canvas' : 'editor');
+          }
           syncActiveQuestion();
         } else {
           if (res?.error === "ROOM_PASSWORD_REQUIRED" || res?.error === "Invalid room password") {
@@ -103,6 +110,12 @@ export default function RoomPage() {
       }
       const currentParticipants = useRoomStore.getState().participants;
       store.setParticipants(currentParticipants.filter(p => p.userId !== data.userId));
+    });
+
+    // Host setting changes (normally lobby-only, but keeps late joiners in sync).
+    socket.on("room-updated", (data) => {
+      if (data.participants) store.setParticipants(data.participants);
+      if (data.settings) store.setSettings(data.settings);
     });
 
     socket.on("receive-message", (data) => {
@@ -210,6 +223,7 @@ export default function RoomPage() {
       socket.off("room-started", joinRoom);
       socket.off("user-joined");
       socket.off("user-left");
+      socket.off("room-updated");
       socket.off("receive-message");
       socket.off("round-question-ready");
       socket.off("phase-changed");
