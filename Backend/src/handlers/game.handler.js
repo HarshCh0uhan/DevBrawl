@@ -1,6 +1,7 @@
 import { Room } from "../models/room.model.js";
 import { generateQuestion } from "../services/aiQuestionGenerator.js";
 import { compileAndBroadcastLeaderboard } from "../services/leaderBoard.service.js";
+import { executeAgainstTestCases } from "../utils/oneCompilerExecutor.js";
 
 // Tracks active build phase timers: Map<inviteCode, NodeJS.Timeout>
 const activeBuildTimers = new Map();
@@ -176,7 +177,7 @@ export const registerGameHandlers = (io, socket) => {
   // 2. SUBMIT BUILD
   socket.on("submit-build", async (payload, callback) => {
     try {
-      const { inviteCode, code, canvas } = payload || {};
+      const { inviteCode, code, canvas, languageId } = payload || {};
       const room = await Room.findOne({ inviteCode });
       if (!room || room.matchState !== "build_phase") {
         return callback?.({ success: false, error: "Build phase is not active" });
@@ -192,9 +193,36 @@ export const registerGameHandlers = (io, socket) => {
         return callback?.({ success: true, alreadySubmitted: true });
       }
 
+      const question = room.roundQuestions?.[userId];
+      let aiScore = 0;
+      let testResults = [];
+      const isDsa = String(room.settings?.topic || "").toLowerCase() === "dsa";
+
+      if (isDsa && Array.isArray(question?.testCases) && question.testCases.length > 0 && code) {
+        try {
+          const results = await executeAgainstTestCases(
+            code,
+            Number(languageId) || 63,
+            question.testCases
+          );
+          testResults = results.map((result, index) => ({
+            ...result,
+            passed: result.code === 0
+              && String(result.stdout || "").trim()
+                === String(question.testCases[index]?.expectedOutput || "").trim(),
+          }));
+          const passedCount = testResults.filter((result) => result.passed).length;
+          aiScore = Math.round((passedCount / question.testCases.length) * 100);
+        } catch (err) {
+          console.error("Failed to run tests during build:", err);
+        }
+      }
+
       room.roundSubmissions[userId] = {
         code: typeof code === "string" ? code : "",
         canvas: typeof canvas === "string" ? canvas : "[]",
+        aiScore,
+        testResults,
       };
       room.markModified("roundSubmissions");
       participant.isReady = true;
@@ -329,7 +357,8 @@ export const registerGameHandlers = (io, socket) => {
         });
 
         const avgPeerScore = judgeCount > 0 ? totalPeerPoints / judgeCount : 0;
-        const aiScore = String(room.settings?.topic || "").toLowerCase() === "dsa" ? 50 : 0;
+        const activeSubmission = room.roundSubmissions?.[activePlayerId];
+        const aiScore = Number(activeSubmission?.aiScore) || 0;
         const finalScore = aiScore + avgPeerScore;
 
         if (activePlayer) {
