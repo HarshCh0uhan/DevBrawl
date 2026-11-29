@@ -80,7 +80,7 @@ export const registerRoomHandlers = (io, socket) => {
       if (updatedRoom.matchState === "build_phase") {
         const question = updatedRoom.roundQuestions?.[userId];
         if (question) {
-          const durationSec = Math.max(30, Number(updatedRoom.settings?.codeTimeSec) || 180);
+          const durationSec = 30 * 60;
           const startedAt = updatedRoom.buildPhaseStartedAt
             ? new Date(updatedRoom.buildPhaseStartedAt).getTime()
             : Date.now();
@@ -107,7 +107,9 @@ export const registerRoomHandlers = (io, socket) => {
             submission: updatedRoom.roundSubmissions?.[activePlayerId] || { code: "", canvas: "[]" },
             explainTimeSec: updatedRoom.settings?.explainTimeSec || 90,
             currentRound: updatedRoom.currentRound,
-            currentTurnIndex: updatedRoom.currentTurnIndex,
+            currentTurnIndex: updatedRoom.phase?.startsWith("dsa_")
+              ? updatedRoom.dsaTurnIndex
+              : updatedRoom.currentTurnIndex,
             totalPlayers: updatedRoom.participants.length,
           });
         }
@@ -310,7 +312,7 @@ export const registerRoomHandlers = (io, socket) => {
       console.error("❌ start-room-session error:", err.message);
       if (inviteCode) {
         try {
-          await Room.updateOne({ inviteCode }, { $set: { matchState: "waiting" } });
+          await Room.updateOne({ inviteCode }, { $set: { matchState: "waiting", phase: "lobby", roundDeadline: null } });
           io.to(inviteCode).emit("build-phase-failed", { error: err.message });
         } catch (cleanupErr) {
           console.error("❌ start-room-session cleanup error:", cleanupErr.message);

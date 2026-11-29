@@ -1,13 +1,13 @@
 # DevBrawl: System Architecture & Game Design Document
 
 ## 1. Core Concept & Game Loop
-DevBrawl is a turn-based, competitive interview arena.
+DevBrawl is a competitive interview arena with simultaneous coding followed by sequential explanations and judging.
 1. **Lobby Phase:** Players join, ready up, and the host configures the match.
-2. **Coding Phase:** Active player solves a DSA problem (Monaco) or System Design (Excalidraw). Others watch.
+2. **Coding Phase:** In DSA Round 1 and System Design phase 1, every participant codes simultaneously for 30 minutes on a private problem/design assignment.
 3. **Evaluation Phase:** AI runs test cases (DSA) to generate a **Base Score**.
 4. **Explanation Phase:** Active player's mic unmutes; they explain their logic to the room.
 5. **Judging Phase:** Other players allocate points from a **Judging Pool** to evaluate the explanation.
-6. **Result Phase:** Scores are combined. The turn passes to the next player.
+6. **Result Phase:** Scores are combined. Explanations/judging proceed sequentially per player; the coding phase itself does not advance `currentTurnIndex`.
 7. **End Phase:** The match concludes, and total points are added to the player's global **Brawl-Points** account.
 
 ---
@@ -38,11 +38,15 @@ DevBrawl is a turn-based, competitive interview arena.
 
 ## 4. Real-Time State Machine (Socket.io & LiveKit)
 
-1.  **`round-starting`**: Server pulls a question. **No regeneration allowed.**
-2.  **`coding-phase`**: Server starts `codeTimeSec` timer. Only Active Player's Monaco/Excalidraw is editable.
-3.  **`explaining-phase`**: Timer hits zero. Server unmutes Active Player via LiveKit. Server starts `explainTimeSec` timer.
-4.  **`judging-phase`**: Timer hits zero. Server emits `judging-open` to Judges. They have 30 seconds to submit scores.
-5.  **`round-end`**: Server aggregates scores, updates `totalMatchScore`, advances `currentTurnIndex`.
+1.  **`round-starting`**: Server selects a problem from the cached AlgoBlazer sitemap catalog and persists it per player. **No regeneration allowed.**
+2.  **`dsa_coding` / `design_coding`**: All participants code simultaneously. A server-owned 30-minute deadline ends the phase; `currentTurnIndex` is unchanged.
+3.  **`dsa_explaining` / `design_explaining`**: Each player's explanation is presented sequentially; the active player's mic is controlled by the existing voice flow.
+4.  **`dsa_judging` / `design_judging`**: Other players judge one presenter at a time using the existing 100-point pool.
+5.  **`round-end`**: Server aggregates scores and advances the match after the sequential presentations.
+
+DSA presentations use a separate `dsaTurnIndex`; `currentTurnIndex` remains unchanged throughout DSA coding, explaining, and judging.
+
+AlgoBlazer currently supplies sample cases only. All imported cases are visible (`isHidden: false`); do not treat those samples as hidden anti-cheat tests.
 
 ---
 

@@ -6,7 +6,7 @@ import api from '../utils/axios';
 import { JUDGE0_LANGUAGES } from '../constants/languages';
 
 export default function WorkspaceLayout({ viewMode, user, socket }) {
-  const { roomCode, activeQuestion, activePlayerId, turnStatus, settings } = useRoomStore();
+  const { roomCode, activeQuestion, activePlayerId, turnStatus, settings, matchState } = useRoomStore();
   const topic = settings?.topic;
 
   // Both panels always exist; the topic only decides which one is focused by
@@ -41,9 +41,16 @@ export default function WorkspaceLayout({ viewMode, user, socket }) {
         languageId: JUDGE0_LANGUAGES[selectedLanguage]
       });
 
-      // The HTTP endpoint saved the submission. Tell the judging engine to read
-      // it and move the room into the explaining phase.
-      if (isMyTurn) {
+      // Simultaneous DSA submissions notify the room phase controller only
+      // after the authenticated HTTP submit endpoint has persisted/tested code.
+      if (matchState === 'build_phase' && topic !== 'system-design') {
+        socket?.emit('dsa-submit', {
+          inviteCode: roomCode,
+          questionId: activeQuestion._id,
+        }, (res) => {
+          if (!res?.success) alert(res?.error || 'Could not record the DSA submission');
+        });
+      } else if (isMyTurn) {
         socket?.emit('submit-code-turn', { inviteCode: roomCode }, (res) => {
           if (!res?.success) alert(res?.error || 'Could not start the explaining phase');
         });

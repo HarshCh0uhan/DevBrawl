@@ -58,8 +58,13 @@ const questionSchema = new mongoose.Schema(
     // ── Metadata ───────────────────────────────────────────────────────────
     generatedBy: {
       type: String,
-      enum: ["claude", "manual"],
+      enum: ["claude", "manual", "algoblazer"],
       default: "claude",
+    },
+    source: {
+      provider: { type: String, enum: ["algoblazer", "ai"], default: "ai" },
+      slug: { type: String, default: null },
+      url: { type: String, default: null },
     },
     timeLimitMs: {
       type: Number,
