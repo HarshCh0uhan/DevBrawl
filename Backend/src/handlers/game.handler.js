@@ -221,6 +221,7 @@ export const registerGameHandlers = (io, socket) => {
       room.roundSubmissions[userId] = {
         code: typeof code === "string" ? code : "",
         canvas: typeof canvas === "string" ? canvas : "[]",
+        languageId: Number(languageId) || 63,
         aiScore,
         testResults,
       };

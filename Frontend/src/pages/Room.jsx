@@ -164,6 +164,7 @@ export default function Room() {
   const [hasSubmittedBuild, setHasSubmittedBuild] = useState(false);
   const [pitchData, setPitchData] = useState(null);
   const [pitchResults, setPitchResults] = useState(null);
+  const [selectedLanguage, setSelectedLanguage] = useState('javascript');
   const [summaryData, setSummaryData] = useState(null);
   const [participants, setParticipants] = useState([]);
   const [isReady, setIsReady] = useState(false);
@@ -187,7 +188,8 @@ export default function Room() {
   const applyRoomSnapshot = useCallback((data) => {
     if (!data) return;
     setParticipants(data.participants || []);
-    setHostId(data.hostId ? String(data.hostId) : null);
+    const normalizedHostId = data.hostId?._id || data.hostId;
+    setHostId(normalizedHostId ? String(normalizedHostId) : null);
     const myParticipant = data.participants?.find(
       (participant) => String(participant.userId) === String(user?._id)
     );
@@ -373,7 +375,7 @@ export default function Room() {
       ? JSON.stringify(canvasRef.current.getSceneElements())
       : '[]';
 
-    const languageId = JUDGE0_LANGUAGES.javascript;
+    const languageId = JUDGE0_LANGUAGES[selectedLanguage] || JUDGE0_LANGUAGES.javascript;
     socket.emit('submit-build', { inviteCode: roomCode, code, canvas, languageId }, (res) => {
       if (res?.success) {
         hasSubmittedRef.current = true;
@@ -382,7 +384,7 @@ export default function Room() {
         alert(res?.error || 'Could not submit build');
       }
     });
-  }, [matchState, roomCode]);
+  }, [matchState, roomCode, selectedLanguage]);
 
   // Build countdown. When it reaches zero the local client auto-submits its
   // progress; the backend timer is the final fallback if the client is gone.
@@ -440,6 +442,9 @@ export default function Room() {
   const isHost = Boolean(hostId) && String(hostId) === String(user?._id);
   const isActivePlayer = String(pitchData?.activePlayerId) === String(user?._id);
   const isSystemDesign = String(pitchData?.question?.topic || '').toLowerCase() === 'system-design';
+  const pitchLanguage = Object.entries(JUDGE0_LANGUAGES)
+    .find(([, languageId]) => Number(languageId) === Number(pitchData?.submission?.languageId))?.[0]
+    || 'javascript';
 
   if (needsPassword) {
     return (
@@ -564,25 +569,46 @@ export default function Room() {
           </aside>
 
           <div className="flex min-w-0 flex-1 flex-col gap-3 xl:flex-row">
-            <div className="relative flex-1 overflow-hidden rounded border-2 border-slate-800 bg-slate-900">
-              <MonacoEditor
-                roomId={roomCode}
-                language="javascript"
-                languageId={JUDGE0_LANGUAGES.javascript}
-                readOnly={hasSubmittedBuild}
-                isIsolated
-                onMount={(editor) => { editorRef.current = editor; }}
-              />
-              {hasSubmittedBuild && (
-                <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-slate-950/75">
-                  <span className="text-lg font-black uppercase tracking-widest text-emerald-400">
-                    Build Submitted
-                  </span>
-                  <span className="text-xs uppercase tracking-wider text-slate-400">
-                    Waiting for the other players...
-                  </span>
-                </div>
-              )}
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded border-2 border-slate-800 bg-slate-900">
+              <div className="flex shrink-0 items-center gap-2 border-b border-slate-800 bg-slate-950 px-3 py-2">
+                <label htmlFor="build-language" className="text-xxs font-black uppercase tracking-wider text-slate-500">
+                  Language
+                </label>
+                <select
+                  id="build-language"
+                  value={selectedLanguage}
+                  onChange={(event) => setSelectedLanguage(event.target.value)}
+                  disabled={hasSubmittedBuild}
+                  className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white disabled:opacity-50"
+                >
+                  <option value="javascript">JavaScript</option>
+                  <option value="python">Python</option>
+                  <option value="cpp">C++</option>
+                  <option value="java">Java</option>
+                  <option value="go">Go</option>
+                  <option value="rust">Rust</option>
+                </select>
+              </div>
+              <div className="relative min-h-0 flex-1">
+                <MonacoEditor
+                  roomId={roomCode}
+                  language={selectedLanguage}
+                  languageId={JUDGE0_LANGUAGES[selectedLanguage]}
+                  readOnly={hasSubmittedBuild}
+                  isIsolated
+                  onMount={(editor) => { editorRef.current = editor; }}
+                />
+                {hasSubmittedBuild && (
+                  <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-slate-950/75">
+                    <span className="text-lg font-black uppercase tracking-widest text-emerald-400">
+                      Build Submitted
+                    </span>
+                    <span className="text-xs uppercase tracking-wider text-slate-400">
+                      Waiting for the other players...
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="relative flex-1 overflow-hidden rounded border-2 border-slate-800 bg-slate-900">
@@ -684,7 +710,7 @@ export default function Room() {
               <Editor
                 height="100%"
                 theme="vs-dark"
-                language="javascript"
+                language={pitchLanguage}
                 value={pitchData.submission?.code || '// No code submitted.'}
                 options={{
                   readOnly: true,
