@@ -107,6 +107,49 @@ function QuestionBrief({ question }) {
   );
 }
 
+function RoomChat({ open, onToggle, messages, input, onInputChange, onSend }) {
+  return (
+    <>
+      <button
+        onClick={onToggle}
+        aria-label={open ? 'Close room chat' : 'Open room chat'}
+        className="fixed bottom-4 right-4 z-[70] rounded-full bg-indigo-600 p-3 text-white shadow-lg hover:bg-indigo-500"
+      >
+        💬
+      </button>
+      {open && (
+        <aside className="fixed bottom-0 right-0 top-0 z-[70] flex w-80 max-w-[90vw] shrink-0 flex-col border-l border-slate-800 bg-slate-900 shadow-2xl">
+          <div className="flex items-center justify-between border-b border-slate-800 p-4">
+            <h3 className="text-xs font-black uppercase text-slate-400">Room Chat</h3>
+            <button onClick={onToggle} className="text-slate-500 hover:text-white">✕</button>
+          </div>
+          <div className="flex-1 space-y-3 overflow-y-auto p-4">
+            {messages.map((message, index) => (
+              <div key={`${message.timestamp || ''}-${index}`} className="break-words text-sm">
+                <span className="font-bold text-indigo-400">{message.username}: </span>
+                <span className="text-slate-300">{message.message}</span>
+              </div>
+            ))}
+          </div>
+          <form onSubmit={onSend} className="flex gap-2 border-t border-slate-800 p-4">
+            <input
+              type="text"
+              value={input}
+              onChange={(event) => onInputChange(event.target.value)}
+              maxLength={1000}
+              className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
+              placeholder="Type a message..."
+            />
+            <button type="submit" className="rounded bg-indigo-600 px-4 text-xs font-bold uppercase text-white">
+              Send
+            </button>
+          </form>
+        </aside>
+      )}
+    </>
+  );
+}
+
 export default function Room() {
   const { inviteCode } = useParams();
   const navigate = useNavigate();
@@ -123,9 +166,13 @@ export default function Room() {
   const [pitchResults, setPitchResults] = useState(null);
   const [summaryData, setSummaryData] = useState(null);
   const [participants, setParticipants] = useState([]);
+  const [isReady, setIsReady] = useState(false);
   const [hostId, setHostId] = useState(null);
   const [currentRound, setCurrentRound] = useState(1);
   const [submittedNotice, setSubmittedNotice] = useState('');
+  const [messages, setMessages] = useState([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatOpen, setChatOpen] = useState(false);
   const [needsPassword, setNeedsPassword] = useState(false);
   const [passwordError, setPasswordError] = useState('');
   const [roomPassword, setRoomPassword] = useState('');
@@ -141,9 +188,13 @@ export default function Room() {
     if (!data) return;
     setParticipants(data.participants || []);
     setHostId(data.hostId ? String(data.hostId) : null);
+    const myParticipant = data.participants?.find(
+      (participant) => String(participant.userId) === String(user?._id)
+    );
+    setIsReady(Boolean(myParticipant?.isReady));
     setCurrentRound(data.currentRound || 1);
     setMatchState(data.matchState || 'waiting');
-  }, []);
+  }, [user?._id]);
 
   useEffect(() => {
     if (!inviteCode) return;
@@ -208,8 +259,8 @@ export default function Room() {
       setMatchState('build_phase');
       setMyQuestion(data.question || null);
       setBuildTimeLeft(Number(data.durationSec) || 0);
-      hasSubmittedRef.current = false;
-      setHasSubmittedBuild(false);
+      hasSubmittedRef.current = Boolean(data.hasSubmitted);
+      setHasSubmittedBuild(Boolean(data.hasSubmitted));
       setPitchData(null);
       setPitchResults(null);
       setSubmittedNotice('');
@@ -239,6 +290,13 @@ export default function Room() {
     socket.on('round-ended', (data) => {
       setMatchState('waiting');
       setCurrentRound(data.currentRound || 1);
+      if (data.participants) {
+        setParticipants(data.participants);
+        const myParticipant = data.participants.find(
+          (participant) => String(participant.userId) === String(user?._id)
+        );
+        setIsReady(Boolean(myParticipant?.isReady));
+      }
       setMyQuestion(null);
       setBuildTimeLeft(0);
       hasSubmittedRef.current = false;
@@ -266,7 +324,13 @@ export default function Room() {
     });
 
     socket.on('room-updated', (data) => {
-      if (data.participants) setParticipants(data.participants);
+      if (data.participants) {
+        setParticipants(data.participants);
+        const myParticipant = data.participants.find(
+          (participant) => String(participant.userId) === String(user?._id)
+        );
+        setIsReady(Boolean(myParticipant?.isReady));
+      }
     });
 
     return () => {
@@ -291,6 +355,15 @@ export default function Room() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inviteCode, navigate]);
+
+  useEffect(() => {
+    const handleReceiveMessage = (message) => {
+      setMessages((previous) => [...previous, message]);
+    };
+
+    socket.on('receive-message', handleReceiveMessage);
+    return () => socket.off('receive-message', handleReceiveMessage);
+  }, []);
 
   const handleSubmitBuild = useCallback((isAuto = false) => {
     if (matchState !== 'build_phase' || hasSubmittedRef.current) return;
@@ -328,16 +401,36 @@ export default function Room() {
     return () => clearTimeout(timer);
   }, [matchState, buildTimeLeft, hasSubmittedBuild, handleSubmitBuild]);
 
-  const handleStartBuild = () => {
-    socket.emit('start-build-phase', { inviteCode: roomCode }, (res) => {
-      if (!res?.success) alert(res?.error || 'Could not start the build phase');
-    });
-  };
-
   const handleNextPitch = () => {
     socket.emit('next-pitch', { inviteCode: roomCode }, (res) => {
       if (!res?.success) alert(res?.error || 'Could not advance the pitch');
     });
+  };
+
+  const toggleReady = () => {
+    socket.emit('toggle-ready', { inviteCode: roomCode }, (res) => {
+      if (res?.success) setIsReady(Boolean(res.isReady));
+      else alert(res?.error || 'Could not update ready status');
+    });
+  };
+
+  const startMatch = () => {
+    socket.emit('start-room-session', { inviteCode: roomCode }, (res) => {
+      if (!res?.success) alert(res?.error || 'Could not start the match');
+    });
+  };
+
+  const handleSendMessage = (event) => {
+    event.preventDefault();
+    const message = chatInput.trim();
+    if (!message) return;
+
+    socket.emit('send-message', { roomId: roomCode, message });
+    setMessages((previous) => [
+      ...previous,
+      { userId: user?._id, username: user?.username || 'You', message, timestamp: new Date() },
+    ]);
+    setChatInput('');
   };
 
   const handleLeave = () => {
@@ -388,16 +481,38 @@ export default function Room() {
 
   if (matchState === 'finished') {
     if (summaryData) {
-      return <ArenaLeaderboard summaryData={summaryData} onLeave={handleLeave} />;
+      return (
+        <>
+          <ArenaLeaderboard summaryData={summaryData} onLeave={handleLeave} />
+          <RoomChat
+            open={chatOpen}
+            onToggle={() => setChatOpen((open) => !open)}
+            messages={messages}
+            input={chatInput}
+            onInputChange={setChatInput}
+            onSend={handleSendMessage}
+          />
+        </>
+      );
     }
 
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950 text-slate-200">
-        <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-slate-700 border-t-amber-500" />
-        <p className="text-xs font-black uppercase tracking-widest text-amber-400">
-          Compiling arena standings...
-        </p>
-      </div>
+      <>
+        <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950 text-slate-200">
+          <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-slate-700 border-t-amber-500" />
+          <p className="text-xs font-black uppercase tracking-widest text-amber-400">
+            Compiling arena standings...
+          </p>
+        </div>
+        <RoomChat
+          open={chatOpen}
+          onToggle={() => setChatOpen((open) => !open)}
+          messages={messages}
+          input={chatInput}
+          onInputChange={setChatInput}
+          onSend={handleSendMessage}
+        />
+      </>
     );
   }
 
@@ -489,6 +604,14 @@ export default function Room() {
             </div>
           </div>
         </div>
+        <RoomChat
+          open={chatOpen}
+          onToggle={() => setChatOpen((open) => !open)}
+          messages={messages}
+          input={chatInput}
+          onInputChange={setChatInput}
+          onSend={handleSendMessage}
+        />
       </div>
     );
   }
@@ -595,59 +718,120 @@ export default function Room() {
             myUserId={user?._id}
           />
         )}
+        <RoomChat
+          open={chatOpen}
+          onToggle={() => setChatOpen((open) => !open)}
+          messages={messages}
+          input={chatInput}
+          onInputChange={setChatInput}
+          onSend={handleSendMessage}
+        />
+      </div>
+    );
+  }
+
+  if (matchState === 'waiting') {
+    const allReady = participants.length > 0 && participants.every((participant) => participant.isReady);
+
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-slate-950 p-6 font-mono text-slate-200 sm:p-8">
+        <div className="w-full max-w-2xl space-y-6">
+          <header className="text-center">
+            <p className="text-xxs font-black uppercase tracking-widest text-slate-500">
+              DevBrawl · {store.settings.topic} · {store.settings.difficulty}
+            </p>
+            <h1 className="mt-2 text-3xl font-black uppercase text-white">
+              Lobby: {roomCode}
+            </h1>
+            <p className="mt-1 text-xs text-slate-500">Waiting for players to ready up...</p>
+          </header>
+
+          <section className="rounded-xl border-2 border-slate-800 bg-slate-900 p-6">
+            <h2 className="mb-4 border-b border-slate-800 pb-2 text-sm font-black uppercase tracking-widest text-slate-400">
+              Players ({participants.length}/{store.settings.maxPlayers})
+            </h2>
+            <div className="space-y-2">
+              {participants.map((participant) => (
+                <div
+                  key={participant.userId}
+                  className="flex items-center justify-between rounded bg-slate-950 p-3"
+                >
+                  <span className="text-sm font-bold text-white">
+                    {participant.username}
+                    {String(participant.userId) === String(hostId) && (
+                      <span className="ml-2 text-xxs uppercase tracking-wider text-amber-400">Host</span>
+                    )}
+                  </span>
+                  <span className={`text-xs font-black uppercase ${participant.isReady ? 'text-emerald-400' : 'text-slate-500'}`}>
+                    {participant.isReady ? '✅ Ready' : '⏳ Waiting'}
+                  </span>
+                </div>
+              ))}
+              {participants.length === 0 && (
+                <p className="py-4 text-center text-xs text-slate-600">Joining room...</p>
+              )}
+            </div>
+          </section>
+
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <button
+              onClick={toggleReady}
+              className={`flex-1 rounded py-3 font-black uppercase tracking-widest transition ${
+                isReady
+                  ? 'bg-slate-800 text-slate-400 hover:bg-slate-700'
+                  : 'bg-emerald-600 text-white hover:bg-emerald-500'
+              }`}
+            >
+              {isReady ? 'Unready' : 'Ready Up'}
+            </button>
+            {isHost && (
+              <button
+                onClick={startMatch}
+                disabled={!allReady || participants.length < 2}
+                className={`flex-1 rounded py-3 font-black uppercase tracking-widest text-white transition ${
+                  allReady && participants.length >= 2
+                    ? 'bg-blue-600 hover:bg-blue-500'
+                    : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                }`}
+              >
+                Start Match
+              </button>
+            )}
+            <button
+              onClick={handleLeave}
+              className="rounded border border-slate-700 px-4 py-3 text-xs font-black uppercase tracking-wider text-slate-400 hover:border-red-900 hover:text-red-400"
+            >
+              Leave
+            </button>
+          </div>
+          <p className="text-center text-[10px] uppercase tracking-wider text-slate-600">
+            {store.settings.rounds} rounds · {store.settings.codeTimeSec}s build · {store.settings.explainTimeSec}s pitch
+          </p>
+        </div>
+
+        <RoomChat
+          open={chatOpen}
+          onToggle={() => setChatOpen((open) => !open)}
+          messages={messages}
+          input={chatInput}
+          onInputChange={setChatInput}
+          onSend={handleSendMessage}
+        />
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-950 font-mono text-slate-200">
-      <header className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-6 py-4">
-        <div>
-          <div className="text-xxs font-black uppercase tracking-widest text-slate-500">
-            DevBrawl · Room {roomCode}
-          </div>
-          <h1 className="text-lg font-black uppercase tracking-tight text-white">
-            Waiting for the next build
-          </h1>
-        </div>
-        <button
-          onClick={handleLeave}
-          className="rounded border border-slate-700 bg-slate-800/40 px-3 py-2 text-xxs font-black uppercase tracking-wider text-slate-400 hover:border-red-900 hover:bg-red-950 hover:text-red-400"
-        >
-          Leave
-        </button>
-      </header>
-
-      <main className="flex flex-1 items-center justify-center p-6">
-        <div className="w-full max-w-md space-y-5 rounded-xl border-4 border-slate-900 bg-slate-900 p-8 text-center shadow-2xl">
-          <div className="text-3xl">⚔️</div>
-          <h2 className="text-xl font-black uppercase tracking-widest text-white">
-            Round {currentRound}
-          </h2>
-          <p className="text-xs uppercase tracking-wider text-slate-400">
-            {isHost
-              ? 'Launch the next simultaneous build phase when you are ready.'
-              : 'Waiting for the host to launch the next build phase...'}
-          </p>
-
-          {isHost ? (
-            <button
-              onClick={handleStartBuild}
-              className="w-full rounded-lg bg-emerald-600 py-3 text-sm font-black uppercase tracking-widest text-white hover:bg-emerald-500"
-            >
-              Start Build Phase
-            </button>
-          ) : (
-            <div className="w-full animate-pulse rounded-lg border-2 border-slate-800 bg-slate-950 py-3 text-xs font-black uppercase tracking-widest text-slate-500">
-              Holding connection...
-            </div>
-          )}
-
-          <p className="text-[10px] uppercase tracking-wider text-slate-600">
-            {participants.length} players connected
-          </p>
-        </div>
-      </main>
-    </div>
+    <>
+      <div className="p-8 text-white">Rejoining match...</div>
+      <RoomChat
+        open={chatOpen}
+        onToggle={() => setChatOpen((open) => !open)}
+        messages={messages}
+        input={chatInput}
+        onInputChange={setChatInput}
+        onSend={handleSendMessage}
+      />
+    </>
   );
 }

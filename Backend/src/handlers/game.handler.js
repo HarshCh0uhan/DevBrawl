@@ -280,7 +280,10 @@ export const registerGameHandlers = (io, socket) => {
             p.isReady = p.userId.toString() === room.hostId.toString();
           });
           await room.save();
-          io.to(room.inviteCode).emit("round-ended", { currentRound: room.currentRound });
+          io.to(room.inviteCode).emit("round-ended", {
+            currentRound: room.currentRound,
+            participants: room.participants,
+          });
         }
       } else {
         room.currentTurnIndex = nextIndex;
