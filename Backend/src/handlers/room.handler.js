@@ -73,6 +73,46 @@ export const registerRoomHandlers = (io, socket) => {
       await socket.join(updatedRoom.inviteCode);
       socket.currentRoom = updatedRoom.inviteCode;
 
+      // Re-send the current private phase payload after reconnect. The join
+      // response remains sanitized; private build questions are only sent to
+      // the returning participant.
+      const userId = socket.user._id.toString();
+      if (updatedRoom.matchState === "build_phase") {
+        const question = updatedRoom.roundQuestions?.[userId];
+        if (question) {
+          const durationSec = Math.max(30, Number(updatedRoom.settings?.codeTimeSec) || 180);
+          const startedAt = updatedRoom.buildPhaseStartedAt
+            ? new Date(updatedRoom.buildPhaseStartedAt).getTime()
+            : Date.now();
+          const elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
+
+          socket.emit("build-phase-started", {
+            question,
+            durationSec: Math.max(0, durationSec - elapsedSec),
+            currentRound: updatedRoom.currentRound,
+            hasSubmitted: Boolean(updatedRoom.roundSubmissions?.[userId]),
+          });
+        }
+      } else if (updatedRoom.matchState === "pitch_phase" && updatedRoom.activePlayerId) {
+        const activePlayerId = updatedRoom.activePlayerId.toString();
+        const activePlayer = updatedRoom.participants.find(
+          (p) => p.userId.toString() === activePlayerId
+        );
+        if (activePlayer) {
+          socket.emit("pitch-phase-started", {
+            activePlayerId,
+            activeUsername: activePlayer.username,
+            hostId: updatedRoom.hostId.toString(),
+            question: updatedRoom.roundQuestions?.[activePlayerId] || null,
+            submission: updatedRoom.roundSubmissions?.[activePlayerId] || { code: "", canvas: "[]" },
+            explainTimeSec: updatedRoom.settings?.explainTimeSec || 90,
+            currentRound: updatedRoom.currentRound,
+            currentTurnIndex: updatedRoom.currentTurnIndex,
+            totalPlayers: updatedRoom.participants.length,
+          });
+        }
+      }
+
       socket.to(updatedRoom.inviteCode).emit("user-joined", {
         userId: socket.user._id,
         username: socket.user.username,
