@@ -6,13 +6,18 @@ import { collectChanges, elementKey, mergeElements, toMap } from '../utils/canva
 
 const SYNC_DEBOUNCE_MS = 120;
 
-export default function CollaborativeCanvas({ roomId }) {
+export default function CollaborativeCanvas({ roomId, isIsolated = false, onMount }) {
   const apiRef = useRef(null);
   const roomRef = useRef(roomId);
   const sentRef = useRef(new Map());
   const knownRef = useRef(new Map());
   const syncTimerRef = useRef(null);
+  const onMountRef = useRef(onMount);
   const [apiReady, setApiReady] = useState(false);
+
+  useEffect(() => {
+    onMountRef.current = onMount;
+  }, [onMount]);
 
   const resetSyncState = useCallback(() => {
     if (syncTimerRef.current) {
@@ -25,6 +30,9 @@ export default function CollaborativeCanvas({ roomId }) {
 
   const emitChanges = useCallback(() => {
     syncTimerRef.current = null;
+
+    // Build-phase isolation: never publish the private canvas to the room.
+    if (isIsolated) return;
 
     const api = apiRef.current;
     const activeRoom = roomRef.current;
@@ -39,12 +47,13 @@ export default function CollaborativeCanvas({ roomId }) {
     if (changes.length > 0) {
       socket.emit('canvas-change', { roomId: activeRoom, elements: changes });
     }
-  }, []);
+  }, [isIsolated]);
 
   const scheduleSync = useCallback(() => {
+    if (isIsolated) return;
     if (syncTimerRef.current) return;
     syncTimerRef.current = setTimeout(emitChanges, SYNC_DEBOUNCE_MS);
-  }, [emitChanges]);
+  }, [emitChanges, isIsolated]);
 
   const applyRemoteChanges = useCallback((incomingElements) => {
     const api = apiRef.current;
@@ -85,6 +94,7 @@ export default function CollaborativeCanvas({ roomId }) {
   const handleApi = useCallback((api) => {
     apiRef.current = api;
     setApiReady(Boolean(api));
+    onMountRef.current?.(api);
   }, []);
 
   const handleChange = useCallback(() => {
@@ -97,7 +107,7 @@ export default function CollaborativeCanvas({ roomId }) {
   }, [roomId, resetSyncState]);
 
   useEffect(() => {
-    if (!roomId) return;
+    if (!roomId || isIsolated) return;
 
     const requestSnapshot = () => {
       if (!apiRef.current) return;
@@ -125,7 +135,7 @@ export default function CollaborativeCanvas({ roomId }) {
       socket.off('canvas-state-response', handleSnapshot);
       socket.off('connect', requestSnapshot);
     };
-  }, [roomId, apiReady, applyRemoteChanges, applySnapshot]);
+  }, [roomId, isIsolated, apiReady, applyRemoteChanges, applySnapshot]);
 
   useEffect(() => {
     return () => {

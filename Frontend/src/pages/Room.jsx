@@ -1,17 +1,113 @@
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import Editor from '@monaco-editor/react';
+import { Excalidraw } from '@excalidraw/excalidraw';
+import '@excalidraw/excalidraw/index.css';
 import { socket } from '../utils/socket';
 import { useAuthStore } from '../store/authStore';
 import { useRoomStore } from '../store/roomStore';
-import api from '../utils/axios';
-import ArenaLeaderboard from '../components/leaderBoard';
-
-import RoomHeader from '../components/RoomHeader';
-import WorkspaceLayout from '../components/WorkspaceLayout';
-import SidebarManager from '../components/SideBarManager';
+import MonacoEditor from '../components/MonacoEditor';
+import CollaborativeCanvas from '../components/ExcalidrawCanvas';
 import JudgingOverlay from '../components/JudgingOverlay';
+import ArenaLeaderboard from '../components/leaderBoard';
+import VoiceCall from '../components/VoiceCall';
+import { JUDGE0_LANGUAGES } from '../constants/languages';
 
-export default function RoomPage() {
+const parseCanvasElements = (canvas) => {
+  try {
+    const parsed = JSON.parse(canvas || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+function QuestionBrief({ question }) {
+  if (!question) {
+    return (
+      <p className="text-xs text-slate-500 uppercase tracking-wider">
+        Preparing your question...
+      </p>
+    );
+  }
+
+  const sampleCases = (question.testCases || []).filter((tc) => !tc.isHidden).slice(0, 3);
+  const isSystemDesign = String(question.topic || '').toLowerCase() === 'system-design';
+
+  return (
+    <div className="space-y-4 text-left">
+      <div>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <span className="rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-xxs font-black uppercase tracking-wider text-slate-300">
+            {isSystemDesign ? 'System Design' : 'DSA'}
+          </span>
+          <span className="rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-xxs font-black uppercase tracking-wider text-slate-300">
+            {question.difficulty || 'medium'}
+          </span>
+        </div>
+        <h2 className="text-base font-black leading-snug text-slate-100">
+          {question.title}
+        </h2>
+      </div>
+
+      <p className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-300">
+        {question.prompt}
+      </p>
+
+      {question.constraints && (
+        <div className="border-l-2 border-slate-700 pl-3">
+          <p className="mb-1 text-xxs font-bold uppercase tracking-wider text-slate-500">
+            Constraints
+          </p>
+          <p className="whitespace-pre-wrap font-mono text-[11px] text-slate-400">
+            {question.constraints}
+          </p>
+        </div>
+      )}
+
+      {sampleCases.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xxs font-bold uppercase tracking-wider text-slate-500">
+            {isSystemDesign ? 'Design Checkpoints' : 'Sample Test Cases'}
+          </p>
+          {sampleCases.map((tc, index) => (
+            <div key={index} className="overflow-hidden rounded border border-slate-800 bg-slate-950">
+              <div className="border-b border-slate-800 bg-slate-900 px-3 py-1">
+                <span className="text-xxs font-black uppercase tracking-wider text-slate-500">
+                  {isSystemDesign ? 'Checkpoint' : 'Example'} {index + 1}
+                </span>
+              </div>
+              <div className="space-y-2 p-3">
+                <div>
+                  <span className="text-xxs font-bold uppercase text-slate-600">Input</span>
+                  <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded bg-slate-900/60 p-2 font-mono text-[11px] text-slate-300">
+                    {tc.input || '(empty)'}
+                  </pre>
+                </div>
+                <div>
+                  <span className="text-xxs font-bold uppercase text-slate-600">
+                    {isSystemDesign ? 'Expected Coverage' : 'Output'}
+                  </span>
+                  <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded bg-slate-900/60 p-2 font-mono text-[11px] text-emerald-300">
+                    {tc.expectedOutput || '(empty)'}
+                  </pre>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {question.timeLimitMs && (
+        <p className="border-t border-slate-800 pt-2 text-xxs uppercase tracking-wider text-slate-600">
+          ⏱ Time limit: {(question.timeLimitMs / 1000).toFixed(0)}s per test case
+        </p>
+      )}
+    </div>
+  );
+}
+
+export default function Room() {
   const { inviteCode } = useParams();
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
@@ -19,70 +115,82 @@ export default function RoomPage() {
 
   const roomCode = inviteCode?.toUpperCase() || '';
 
-  const [viewMode, setViewMode] = useState('canvas');
-  const [chatOpen, setChatOpen] = useState(false);
-  const [questionPanelOpen, setQuestionPanelOpen] = useState(true);
-  const [messages, setMessages] = useState([]);
-  const [textInput, setTextInput] = useState('');
-  const [arenaSummary, setArenaSummary] = useState(null);
-  const [roomPassword, setRoomPassword] = useState('');
+  const [matchState, setMatchState] = useState('waiting');
+  const [myQuestion, setMyQuestion] = useState(null);
+  const [buildTimeLeft, setBuildTimeLeft] = useState(0);
+  const [hasSubmittedBuild, setHasSubmittedBuild] = useState(false);
+  const [pitchData, setPitchData] = useState(null);
+  const [pitchResults, setPitchResults] = useState(null);
+  const [summaryData, setSummaryData] = useState(null);
+  const [participants, setParticipants] = useState([]);
+  const [hostId, setHostId] = useState(null);
+  const [currentRound, setCurrentRound] = useState(1);
+  const [submittedNotice, setSubmittedNotice] = useState('');
   const [needsPassword, setNeedsPassword] = useState(false);
   const [passwordError, setPasswordError] = useState('');
+  const [roomPassword, setRoomPassword] = useState('');
+
+  const editorRef = useRef(null);
+  const canvasRef = useRef(null);
   const roomPasswordRef = useRef('');
   const joinRoomRef = useRef(null);
-  // Apply the topic-aware default layout only once; reconnects must not override
-  // a view mode the player has since chosen manually.
-  const viewInitializedRef = useRef(false);
+  const hasSubmittedRef = useRef(false);
+  const noticeTimerRef = useRef(null);
 
-  // Match State Machine (mirrors the server's room.matchState)
-  const [matchState, setMatchState] = useState('waiting');
-  const [activePlayerId, setActivePlayerId] = useState(null);
+  const applyRoomSnapshot = useCallback((data) => {
+    if (!data) return;
+    setParticipants(data.participants || []);
+    setHostId(data.hostId ? String(data.hostId) : null);
+    setCurrentRound(data.currentRound || 1);
+    setMatchState(data.matchState || 'waiting');
+  }, []);
 
   useEffect(() => {
     if (!inviteCode) return;
     const roomToken = inviteCode.toUpperCase();
     socket.roomId = roomToken;
 
-    // The Submit button needs store.activeQuestion. The question panel fetches the
-    // question on its own, so without this a refreshed player would see the problem
-    // but get "No active question" when submitting.
-    const syncActiveQuestion = async () => {
-      try {
-        const round = useRoomStore.getState().currentRound;
-        const res = await api.get(`/questions/${roomToken}/${round}`);
-        if (res.data?.data) store.setActiveQuestion(res.data.data);
-      } catch {
-        // 404 = host hasn't started a round yet; nothing to sync.
-      }
+    const requestState = () => {
+      socket.emit('request-build-state', { inviteCode: roomToken }, (state) => {
+        if (!state?.success) return;
+
+        if (state.matchState === 'build_phase') {
+          setMatchState('build_phase');
+          setMyQuestion(state.question || null);
+          setBuildTimeLeft(Number(state.durationSec) || 0);
+          hasSubmittedRef.current = Boolean(state.hasSubmitted);
+          setHasSubmittedBuild(Boolean(state.hasSubmitted));
+          setPitchData(null);
+          setPitchResults(null);
+          setCurrentRound(state.currentRound || 1);
+        } else if (state.matchState === 'pitch_phase' && state.pitch) {
+          setMatchState('pitch_phase');
+          setPitchData(state.pitch);
+          setPitchResults(null);
+          setCurrentRound(state.currentRound || 1);
+        } else if (state.matchState === 'finished') {
+          setMatchState('finished');
+        }
+      });
     };
 
-    // Joining is idempotent on the server. It runs on mount AND on every socket
-    // (re)connect: a reconnected socket is a brand-new socket that is no longer in
-    // the room, so without this the player silently stops receiving every event.
     const joinRoom = () => {
-      socket.emit("join-room", {
+      socket.emit('join-room', {
         inviteCode: roomToken,
         password: roomPasswordRef.current,
       }, (res) => {
         if (res?.success) {
           setNeedsPassword(false);
           setPasswordError('');
+          applyRoomSnapshot(res.data);
           store.initRoomSession(res.data);
-          setMatchState(res.data.matchState || 'waiting');
-          setActivePlayerId(res.data.activePlayerId ? String(res.data.activePlayerId) : null);
-          if (!viewInitializedRef.current) {
-            viewInitializedRef.current = true;
-            setViewMode(res.data.settings?.topic === 'system-design' ? 'canvas' : 'editor');
-          }
-          syncActiveQuestion();
+          requestState();
         } else {
-          if (res?.error === "ROOM_PASSWORD_REQUIRED" || res?.error === "Invalid room password") {
+          if (res?.error === 'ROOM_PASSWORD_REQUIRED' || res?.error === 'Invalid room password') {
             setNeedsPassword(true);
-            setPasswordError(res.error === "Invalid room password" ? res.error : '');
+            setPasswordError(res.error === 'Invalid room password' ? res.error : '');
             return;
           }
-          // The server locks the room once a match starts. Anyone who is not
-          // already a participant is rejected here and sent back to the lobby.
           if (res?.error?.toLowerCase().includes('spectator')) {
             alert(res.error);
           }
@@ -93,177 +201,151 @@ export default function RoomPage() {
     joinRoomRef.current = joinRoom;
 
     if (socket.connected) joinRoom();
-    socket.on("connect", joinRoom);
+    socket.on('connect', joinRoom);
+    socket.on('room-started', joinRoom);
 
-    // Host started the match while this player was already on the room page.
-    socket.on("room-started", joinRoom);
-
-    socket.on("user-joined", (data) => {
-      if (data.participants) store.setParticipants(data.participants);
+    socket.on('build-phase-started', (data) => {
+      setMatchState('build_phase');
+      setMyQuestion(data.question || null);
+      setBuildTimeLeft(Number(data.durationSec) || 0);
+      hasSubmittedRef.current = false;
+      setHasSubmittedBuild(false);
+      setPitchData(null);
+      setPitchResults(null);
+      setSubmittedNotice('');
+      editorRef.current = null;
+      canvasRef.current = null;
+      if (data.currentRound) setCurrentRound(data.currentRound);
     });
 
-    socket.on("user-left", (data) => {
-      // Prefer the server's authoritative roster; fall back to filtering locally.
-      if (data.participants) {
-        store.setParticipants(data.participants);
-        return;
-      }
-      const currentParticipants = useRoomStore.getState().participants;
-      store.setParticipants(currentParticipants.filter(p => p.userId !== data.userId));
+    socket.on('player-submitted-build', (data) => {
+      setSubmittedNotice(`${data.username || 'A player'} submitted`);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = setTimeout(() => setSubmittedNotice(''), 3000);
     });
 
-    // Host setting changes (normally lobby-only, but keeps late joiners in sync).
-    socket.on("room-updated", (data) => {
-      if (data.participants) store.setParticipants(data.participants);
-      if (data.settings) store.setSettings(data.settings);
+    socket.on('pitch-phase-started', (data) => {
+      setMatchState('pitch_phase');
+      setPitchData(data);
+      setPitchResults(null);
+      setSubmittedNotice('');
+      if (data.currentRound) setCurrentRound(data.currentRound);
     });
 
-    socket.on("receive-message", (data) => {
-      setMessages((prev) => [...prev, {
-        senderId: data.userId,
-        username: data.username,
-        text: data.message,
-        timestamp: new Date(data.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      }]);
+    socket.on('pitch-results', (data) => {
+      setPitchResults(data);
     });
 
-    socket.on("round-question-ready", (questionData) => {
-      store.setActiveQuestion(questionData);
+    socket.on('round-ended', (data) => {
+      setMatchState('waiting');
+      setCurrentRound(data.currentRound || 1);
+      setMyQuestion(null);
+      setBuildTimeLeft(0);
+      hasSubmittedRef.current = false;
+      setHasSubmittedBuild(false);
+      setPitchData(null);
+      setPitchResults(null);
     });
 
-    // Coding -> Explaining -> Judging transitions from the game loop.
-    socket.on("phase-changed", (data) => {
-      setMatchState(data.matchState);
-      if (data.activePlayerId) setActivePlayerId(String(data.activePlayerId));
-      store.syncPhase(data);
+    socket.on('build-phase-failed', (data) => {
+      setMatchState('waiting');
+      alert(data?.error || 'Could not start the build phase');
     });
 
-    // Judging -> next player's Coding (or Finished) after the tally.
-    socket.on("turn-results", (data) => {
-      const nextState = data.nextMatchState || 'coding';
-      const nextActivePlayerId = data.nextActivePlayerId ? String(data.nextActivePlayerId) : null;
-      setMatchState(nextState);
-      setActivePlayerId(nextActivePlayerId);
-      store.syncPhase({ matchState: nextState, activePlayerId: nextActivePlayerId });
+    socket.on('match-summary-ready', (data) => {
+      setMatchState('finished');
+      setSummaryData(data);
     });
 
-    socket.on("turn-started", (data) => {
-      store.syncTurnStart(data);
+    socket.on('user-joined', (data) => {
+      if (data.participants) setParticipants(data.participants);
     });
 
-    // 🚀 FIXED: Re-injected active listener parameters for round advancement hooks
-    socket.on("turn-ended", (data) => {
-      store.syncTurnEnd(data);
+    socket.on('user-left', (data) => {
+      if (data.participants) setParticipants(data.participants);
     });
 
-    socket.on("turn-skipped", () => {
-      const currentTurnIndex = useRoomStore.getState().turnIndex;
-      store.syncTurnEnd({ turnIndex: currentTurnIndex });
-    });
-
-    socket.on("all-turns-complete", () => {
-      console.log("📥 FRONTEND: 'all-turns-complete' received! Mounting loading screen overlay...");
-      store.setAllTurnsComplete();
-      setArenaSummary({ loading: true, leaderboard: [], winnerName: null, feedback: "" });
-
-      // Safety net: if match-summary-ready never arrives in 45s, dismiss spinner
-      const fallbackTimer = setTimeout(() => {
-        setArenaSummary((prev) => {
-          if (prev?.loading) {
-            return {
-              leaderboard: [],
-              feedback: "Score compilation timed out. Check with the host.",
-              winnerName: null,
-            };
-          }
-          return prev;
-        });
-      }, 45000);
-
-      // Clear timer as soon as real summary arrives
-      socket.once("match-summary-ready", () => clearTimeout(fallbackTimer));
-    });
-
-    socket.on("match-summary-ready", (data) => {
-      console.log("🏆 FRONTEND: 'match-summary-ready' arrived with payload:", data);
-      setArenaSummary(data);
-    });
-
-    // Phase-2 AI scoring events
-    socket.on("phase2-reviewing", (data) => {
-      store.setPhase2Reviewing(data);
-    });
-
-    socket.on("phase2-complete", (data) => {
-      store.setPhase2Complete(data);
-    });
-
-    socket.on("phase2-failed", (data) => {
-      store.setPhase2Failed(data);
-      // Ensure spinner is dismissed even if leaderboard never arrives
-      setArenaSummary((prev) => {
-        if (prev?.loading) {
-          return {
-            leaderboard: [],
-            feedback: "AI scoring failed — showing provisional scores.",
-            winnerName: null,
-          };
-        }
-        return prev;
-      });
+    socket.on('room-updated', (data) => {
+      if (data.participants) setParticipants(data.participants);
     });
 
     return () => {
-      // Tell the server (and everyone else) we left: Leave button, back button or
-      // any navigation away. A closed tab/refresh is covered by the server's
-      // disconnect grace period instead.
-      if (socket.connected) socket.emit("leave-room", { inviteCode: roomToken });
+      if (socket.connected) socket.emit('leave-room', { inviteCode: roomToken });
 
-      socket.off("connect", joinRoom);
-      socket.off("room-started", joinRoom);
-      socket.off("user-joined");
-      socket.off("user-left");
-      socket.off("room-updated");
-      socket.off("receive-message");
-      socket.off("round-question-ready");
-      socket.off("phase-changed");
-      socket.off("turn-results");
-      socket.off("turn-started");
-      socket.off("turn-ended");
-      socket.off("turn-skipped");
-      socket.off("all-turns-complete");
-      socket.off("match-summary-ready");
-      socket.off("phase2-reviewing");
-      socket.off("phase2-complete");
-      socket.off("phase2-failed");
+      socket.off('connect', joinRoom);
+      socket.off('room-started', joinRoom);
+      socket.off('build-phase-started');
+      socket.off('player-submitted-build');
+      socket.off('pitch-phase-started');
+      socket.off('pitch-results');
+      socket.off('round-ended');
+      socket.off('build-phase-failed');
+      socket.off('match-summary-ready');
+      socket.off('user-joined');
+      socket.off('user-left');
+      socket.off('room-updated');
+
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       joinRoomRef.current = null;
       store.clearRoomStore();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inviteCode, navigate]);
 
-  const handleSendMessage = (e) => {
-    e.preventDefault();
-    if (!textInput.trim() || !inviteCode) return;
-    const text = textInput.trim();
-    socket.emit("send-message", { roomId: inviteCode.toUpperCase(), message: text });
-    setMessages((prev) => [...prev, {
-      senderId: user?._id,
-      username: user?.username,
-      text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    }]);
-    setTextInput('');
+  const handleSubmitBuild = useCallback((isAuto = false) => {
+    if (matchState !== 'build_phase' || hasSubmittedRef.current) return;
+
+    const code = editorRef.current ? editorRef.current.getValue() : '';
+    const canvas = canvasRef.current
+      ? JSON.stringify(canvasRef.current.getSceneElements())
+      : '[]';
+
+    socket.emit('submit-build', { inviteCode: roomCode, code, canvas }, (res) => {
+      if (res?.success) {
+        hasSubmittedRef.current = true;
+        setHasSubmittedBuild(true);
+      } else if (!isAuto) {
+        alert(res?.error || 'Could not submit build');
+      }
+    });
+  }, [matchState, roomCode]);
+
+  // Build countdown. When it reaches zero the local client auto-submits its
+  // progress; the backend timer is the final fallback if the client is gone.
+  useEffect(() => {
+    if (matchState !== 'build_phase' || hasSubmittedBuild) return;
+
+    if (buildTimeLeft <= 0) {
+      handleSubmitBuild(true);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setBuildTimeLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [matchState, buildTimeLeft, hasSubmittedBuild, handleSubmitBuild]);
+
+  const handleStartBuild = () => {
+    socket.emit('start-build-phase', { inviteCode: roomCode }, (res) => {
+      if (!res?.success) alert(res?.error || 'Could not start the build phase');
+    });
+  };
+
+  const handleNextPitch = () => {
+    socket.emit('next-pitch', { inviteCode: roomCode }, (res) => {
+      if (!res?.success) alert(res?.error || 'Could not advance the pitch');
+    });
   };
 
   const handleLeave = () => {
     navigate('/dashboard');
   };
 
-  const isActivePlayer = String(activePlayerId) === String(user?._id);
-  const isExplainingPhase = matchState === 'explaining';
-  const activePlayerName = store.participants.find(
-    (p) => String(p.userId) === String(activePlayerId)
-  )?.username || 'Player';
+  const isHost = Boolean(hostId) && String(hostId) === String(user?._id);
+  const isActivePlayer = String(pitchData?.activePlayerId) === String(user?._id);
+  const isSystemDesign = String(pitchData?.question?.topic || '').toLowerCase() === 'system-design';
 
   if (needsPassword) {
     return (
@@ -273,10 +355,12 @@ export default function RoomPage() {
             event.preventDefault();
             joinRoomRef.current?.();
           }}
-          className="bg-slate-900 p-8 rounded-lg border border-slate-700 max-w-sm w-full space-y-4"
+          className="w-full max-w-sm space-y-4 rounded-lg border border-slate-700 bg-slate-900 p-8"
         >
-          <h2 className="text-xl font-black text-white text-center">Private Room</h2>
-          <p className="text-xs text-slate-400 text-center">This room requires a password to enter.</p>
+          <h2 className="text-center text-xl font-black text-white">Private Room</h2>
+          <p className="text-center text-xs text-slate-400">
+            This room requires a password to enter.
+          </p>
           <input
             type="password"
             placeholder="Password"
@@ -292,7 +376,7 @@ export default function RoomPage() {
           {passwordError && <p className="text-xs text-red-400">{passwordError}</p>}
           <button
             type="submit"
-            className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 rounded"
+            className="w-full rounded bg-blue-600 py-2 font-bold text-white hover:bg-blue-500"
           >
             Enter Room
           </button>
@@ -301,56 +385,267 @@ export default function RoomPage() {
     );
   }
 
-  return (
-    <div className="flex flex-col h-screen bg-slate-950 text-slate-200 antialiased overflow-hidden relative">
-      <RoomHeader
-        user={user}
-        viewMode={viewMode}
-        onViewChange={setViewMode}
-        onToggleProblem={() => setQuestionPanelOpen(!questionPanelOpen)}
-        onToggleChat={() => setChatOpen(!chatOpen)}
-        questionPanelOpen={questionPanelOpen}
-        chatOpen={chatOpen}
-        onLeave={handleLeave}
-        socket={socket}
-        isActivePlayer={isActivePlayer}
-        isExplainingPhase={isExplainingPhase}
-      />
+  if (matchState === 'finished') {
+    if (summaryData) {
+      return <ArenaLeaderboard summaryData={summaryData} onLeave={handleLeave} />;
+    }
 
-      <div className="flex-1 flex relative bg-slate-950 w-full overflow-hidden p-2 gap-2">
-        <SidebarManager
-          questionPanelOpen={questionPanelOpen}
-          chatOpen={chatOpen}
-          setChatOpen={setChatOpen}
-          messages={messages}
-          textInput={textInput}
-          setTextInput={setTextInput}
-          onSendMessage={handleSendMessage}
-          user={user}
-        />
-        <WorkspaceLayout
-          viewMode={viewMode}
-          user={user}
-          socket={socket}
-        />
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950 text-slate-200">
+        <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-slate-700 border-t-amber-500" />
+        <p className="text-xs font-black uppercase tracking-widest text-amber-400">
+          Compiling arena standings...
+        </p>
       </div>
+    );
+  }
 
-      {matchState === 'judging' && String(activePlayerId) !== String(user?._id) && (
-        <JudgingOverlay
-          roomId={roomCode}
-          activePlayerId={activePlayerId}
-          activePlayerName={activePlayerName}
-          participants={store.participants}
-          myUserId={user?._id}
-        />
-      )}
+  if (matchState === 'build_phase') {
+    return (
+      <div className="flex h-screen flex-col bg-slate-950 font-mono text-slate-200">
+        <header className="flex shrink-0 flex-col justify-between gap-3 border-b border-slate-800 bg-slate-900 p-4 sm:flex-row sm:items-center">
+          <div className="min-w-0 text-left">
+            <div className="text-xxs font-black uppercase tracking-widest text-slate-500">
+              Build Phase · Round {currentRound}
+            </div>
+            <h2 className="truncate text-xl font-bold text-white">
+              {myQuestion?.title || 'Preparing your question...'}
+            </h2>
+          </div>
 
-      {arenaSummary && (
-        <ArenaLeaderboard
-          summaryData={arenaSummary}
-          onLeave={handleLeave}
-        />
-      )}
+          <div className="flex flex-wrap items-center gap-3">
+            {submittedNotice && (
+              <span className="text-xxs font-bold uppercase tracking-wider text-emerald-400">
+                {submittedNotice}
+              </span>
+            )}
+            <div className={`text-2xl font-black ${buildTimeLeft < 60 ? 'animate-pulse text-red-500' : 'text-amber-500'}`}>
+              {Math.floor(buildTimeLeft / 60)}:{(buildTimeLeft % 60).toString().padStart(2, '0')}
+            </div>
+            <button
+              onClick={() => handleSubmitBuild(false)}
+              disabled={hasSubmittedBuild}
+              className={`rounded px-6 py-2 text-xs font-black uppercase tracking-wider transition ${
+                hasSubmittedBuild
+                  ? 'cursor-not-allowed bg-slate-800 text-slate-500'
+                  : 'bg-emerald-600 text-white hover:bg-emerald-500'
+              }`}
+            >
+              {hasSubmittedBuild ? 'Submitted' : 'Submit Build'}
+            </button>
+            <button
+              onClick={handleLeave}
+              className="rounded border border-slate-700 bg-slate-800/40 px-3 py-2 text-xxs font-black uppercase tracking-wider text-slate-400 hover:border-red-900 hover:bg-red-950 hover:text-red-400"
+            >
+              Leave
+            </button>
+          </div>
+        </header>
+
+        <div className="flex flex-1 gap-3 overflow-hidden p-3">
+          <aside className="hidden w-80 shrink-0 overflow-y-auto rounded border-2 border-slate-800 bg-slate-900 p-4 lg:block">
+            <QuestionBrief question={myQuestion} />
+          </aside>
+
+          <div className="flex min-w-0 flex-1 flex-col gap-3 xl:flex-row">
+            <div className="relative flex-1 overflow-hidden rounded border-2 border-slate-800 bg-slate-900">
+              <MonacoEditor
+                roomId={roomCode}
+                language="javascript"
+                languageId={JUDGE0_LANGUAGES.javascript}
+                readOnly={hasSubmittedBuild}
+                isIsolated
+                onMount={(editor) => { editorRef.current = editor; }}
+              />
+              {hasSubmittedBuild && (
+                <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-slate-950/75">
+                  <span className="text-lg font-black uppercase tracking-widest text-emerald-400">
+                    Build Submitted
+                  </span>
+                  <span className="text-xs uppercase tracking-wider text-slate-400">
+                    Waiting for the other players...
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="relative flex-1 overflow-hidden rounded border-2 border-slate-800 bg-slate-900">
+              <CollaborativeCanvas
+                roomId={roomCode}
+                isIsolated
+                onMount={(api) => { canvasRef.current = api; }}
+              />
+              {hasSubmittedBuild && (
+                <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-slate-950/75">
+                  <span className="text-lg font-black uppercase tracking-widest text-emerald-400">
+                    Canvas Submitted
+                  </span>
+                  <span className="text-xs uppercase tracking-wider text-slate-400">
+                    Waiting for the other players...
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (matchState === 'pitch_phase' && pitchData) {
+    return (
+      <div className="flex h-screen flex-col gap-3 overflow-hidden bg-slate-950 p-3 font-mono text-slate-200">
+        <header className="flex shrink-0 flex-col justify-between gap-3 rounded-lg border-2 border-slate-800 bg-slate-900 p-4 sm:flex-row sm:items-center">
+          <div className="min-w-0 text-left">
+            <div className="text-xxs font-black uppercase tracking-widest text-slate-500">
+              Pitch Phase · Round {currentRound} · {pitchData.currentTurnIndex + 1}/{pitchData.totalPlayers}
+            </div>
+            <h2 className="truncate text-xl font-black text-white">
+              {pitchData.question?.title || 'Pitch'}
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">
+              <span className="font-black text-amber-400">{pitchData.activeUsername}</span>
+              {' '}is explaining · {pitchData.explainTimeSec}s limit
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <VoiceCall
+              roomName={roomCode}
+              isActivePlayer={isActivePlayer}
+              isExplainingPhase
+            />
+            {isHost && (
+              <button
+                onClick={handleNextPitch}
+                className="rounded bg-indigo-600 px-4 py-2 text-xxs font-black uppercase tracking-wider text-white hover:bg-indigo-500"
+              >
+                Next Player's Pitch →
+              </button>
+            )}
+            <button
+              onClick={handleLeave}
+              className="rounded border border-slate-700 bg-slate-800/40 px-3 py-2 text-xxs font-black uppercase tracking-wider text-slate-400 hover:border-red-900 hover:bg-red-950 hover:text-red-400"
+            >
+              Leave
+            </button>
+          </div>
+        </header>
+
+        {pitchResults && (
+          <div className="shrink-0 rounded border border-emerald-700/40 bg-emerald-950/30 px-4 py-2 text-xs font-bold text-emerald-300">
+            Pitch scored · AI base {pitchResults.aiScore} + peer {pitchResults.peerScore.toFixed(1)}
+            {' '}= {pitchResults.totalMatchScore} total match points
+          </div>
+        )}
+
+        <div className="flex min-h-0 flex-1 gap-3">
+          <aside className="hidden w-80 shrink-0 overflow-y-auto rounded-lg border-2 border-slate-800 bg-slate-900 p-4 lg:block">
+            <QuestionBrief question={pitchData.question} />
+          </aside>
+
+          <div className="min-w-0 flex-1 overflow-hidden rounded-lg border-2 border-slate-800 bg-slate-900">
+            {isSystemDesign ? (
+              <Excalidraw
+                key={pitchData.activePlayerId}
+                initialData={{
+                  elements: parseCanvasElements(pitchData.submission?.canvas),
+                  appState: { viewModeEnabled: true },
+                }}
+                viewModeEnabled
+                theme="dark"
+              />
+            ) : (
+              <Editor
+                height="100%"
+                theme="vs-dark"
+                language="javascript"
+                value={pitchData.submission?.code || '// No code submitted.'}
+                options={{
+                  readOnly: true,
+                  minimap: { enabled: false },
+                  scrollBeyondLastLine: false,
+                  wordWrap: 'on',
+                  automaticLayout: true,
+                  padding: { top: 12 },
+                }}
+              />
+            )}
+          </div>
+        </div>
+
+        {isHost && !isActivePlayer && (
+          <button
+            onClick={handleNextPitch}
+            className="fixed right-4 top-4 z-[60] rounded bg-indigo-600 px-4 py-2 text-xxs font-black uppercase tracking-wider text-white shadow-2xl hover:bg-indigo-500"
+          >
+            Next Player's Pitch →
+          </button>
+        )}
+
+        {!isActivePlayer && (
+          <JudgingOverlay
+            key={pitchData.activePlayerId}
+            roomId={roomCode}
+            activePlayerId={pitchData.activePlayerId}
+            activePlayerName={pitchData.activeUsername}
+            participants={participants}
+            myUserId={user?._id}
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col bg-slate-950 font-mono text-slate-200">
+      <header className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-6 py-4">
+        <div>
+          <div className="text-xxs font-black uppercase tracking-widest text-slate-500">
+            DevBrawl · Room {roomCode}
+          </div>
+          <h1 className="text-lg font-black uppercase tracking-tight text-white">
+            Waiting for the next build
+          </h1>
+        </div>
+        <button
+          onClick={handleLeave}
+          className="rounded border border-slate-700 bg-slate-800/40 px-3 py-2 text-xxs font-black uppercase tracking-wider text-slate-400 hover:border-red-900 hover:bg-red-950 hover:text-red-400"
+        >
+          Leave
+        </button>
+      </header>
+
+      <main className="flex flex-1 items-center justify-center p-6">
+        <div className="w-full max-w-md space-y-5 rounded-xl border-4 border-slate-900 bg-slate-900 p-8 text-center shadow-2xl">
+          <div className="text-3xl">⚔️</div>
+          <h2 className="text-xl font-black uppercase tracking-widest text-white">
+            Round {currentRound}
+          </h2>
+          <p className="text-xs uppercase tracking-wider text-slate-400">
+            {isHost
+              ? 'Launch the next simultaneous build phase when you are ready.'
+              : 'Waiting for the host to launch the next build phase...'}
+          </p>
+
+          {isHost ? (
+            <button
+              onClick={handleStartBuild}
+              className="w-full rounded-lg bg-emerald-600 py-3 text-sm font-black uppercase tracking-widest text-white hover:bg-emerald-500"
+            >
+              Start Build Phase
+            </button>
+          ) : (
+            <div className="w-full animate-pulse rounded-lg border-2 border-slate-800 bg-slate-950 py-3 text-xs font-black uppercase tracking-widest text-slate-500">
+              Holding connection...
+            </div>
+          )}
+
+          <p className="text-[10px] uppercase tracking-wider text-slate-600">
+            {participants.length} players connected
+          </p>
+        </div>
+      </main>
     </div>
   );
 }

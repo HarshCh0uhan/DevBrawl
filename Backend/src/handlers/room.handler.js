@@ -1,5 +1,6 @@
 import { createRoomInternal, joinRoomInternal } from "../controllers/room.controller.js";
 import { Room } from "../models/room.model.js";
+import { beginBuildPhase } from "./game.handler.js";
 import { cancelPendingLeave, hasLiveSocket, removeUserFromRoom } from "../utils/presence.js";
 import bcrypt from "bcryptjs";
 
@@ -10,6 +11,11 @@ const toClientRoom = (room) => {
   const obj = typeof room.toJSON === "function" ? room.toJSON() : { ...room };
   delete obj.lastSummary;
   delete obj.password;
+  // Build-phase questions and submissions are private per player. They must
+  // never be included in a shared room payload; use request-build-state instead.
+  delete obj.roundQuestions;
+  delete obj.roundSubmissions;
+  delete obj.currentJudgingScores;
   return obj;
 };
 
@@ -221,12 +227,13 @@ export const registerRoomHandlers = (io, socket) => {
     }
   });
 
-  // UPDATED: Enforce Ready State and Lock Room
+  // UPDATED: Enforce Ready State and start the first Build Phase
   socket.on("start-room-session", async (payload, callback) => {
+    const inviteCode = payload?.inviteCode?.toUpperCase();
     try {
-      const inviteCode = payload.inviteCode.toUpperCase();
-      const room = await Room.findOne({ inviteCode });
+      if (!inviteCode) return callback?.({ success: false, error: "inviteCode is required" });
 
+      const room = await Room.findOne({ inviteCode });
       if (!room) return callback?.({ success: false, error: "Room not found" });
       if (room.hostId.toString() !== socket.user._id.toString()) {
         return callback?.({ success: false, error: "Only the host can start the match" });
@@ -240,16 +247,35 @@ export const registerRoomHandlers = (io, socket) => {
         return callback?.({ success: false, error: "Not all players are ready!" });
       }
 
-      // Lock the room and start
-      room.matchState = "coding";
+      // Lock the room before generating questions so nobody can slip in.
+      room.matchState = "build_phase";
       room.currentTurnIndex = 0;
       room.currentRound = 1;
-      room.activePlayerId = room.participants[0].userId;
+      room.activePlayerId = null;
+      room.currentJudgingScores = {};
+      room.roundQuestions = {};
+      room.roundSubmissions = {};
+      room.markModified("currentJudgingScores");
+      room.markModified("roundQuestions");
+      room.markModified("roundSubmissions");
       await room.save();
 
       io.to(inviteCode).emit("room-started", { inviteCode });
       console.log(`🚀 Room session launched and LOCKED: ${inviteCode}`);
+
+      // Generates per-player questions, broadcasts them privately and arms the timer.
+      await beginBuildPhase(io, inviteCode);
+      callback?.({ success: true });
     } catch (err) {
+      console.error("❌ start-room-session error:", err.message);
+      if (inviteCode) {
+        try {
+          await Room.updateOne({ inviteCode }, { $set: { matchState: "waiting" } });
+          io.to(inviteCode).emit("build-phase-failed", { error: err.message });
+        } catch (cleanupErr) {
+          console.error("❌ start-room-session cleanup error:", cleanupErr.message);
+        }
+      }
       callback?.({ success: false, error: err.message });
     }
   });

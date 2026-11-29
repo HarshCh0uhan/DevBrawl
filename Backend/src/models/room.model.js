@@ -23,16 +23,16 @@ const roomSchema = new mongoose.Schema({
     codeTimeSec: { type: Number, default: 180 },
     explainTimeSec: { type: Number, default: 90 },
     // Game mode. Legacy rooms stored free-text topics (e.g. 'Arrays'); those are
-    // treated as DSA by `isDsaMode()` in game.handler.js.
+    // treated as DSA when scoring.
     topic: { type: String, default: 'dsa' },
     difficulty: { type: String, enum: ['easy', 'medium', 'hard'], default: 'medium' },
     maxPlayers: { type: Number, default: 4 }
   },
 
-  // Game State Machine
+  // Game State Machine (Build & Pitch)
   matchState: {
     type: String,
-    enum: ["waiting", "coding", "explaining", "judging", "finished"],
+    enum: ["waiting", "build_phase", "pitch_phase", "finished"],
     default: "waiting"
   },
   code:            { type: String, default: "" },
@@ -41,13 +41,19 @@ const roomSchema = new mongoose.Schema({
   isPrivate:       { type: Boolean, default: false },
   password:        { type: String, default: null, select: false },
 
-  // Turn & Judging State
+  // Build phase storage, keyed by userId
+  // roundQuestions: { "<userId>": generatedQuestion }
+  // roundSubmissions: { "<userId>": { code, canvas } }
+  roundQuestions:   { type: mongoose.Schema.Types.Mixed, default: {} },
+  roundSubmissions: { type: mongoose.Schema.Types.Mixed, default: {} },
+  buildPhaseStartedAt: { type: Date, default: null },
+
+  // Pitch phase state
   currentRound: { type: Number, default: 1 },
   currentTurnIndex:  { type: Number, default: 0 },
   activePlayerId:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
-  activePlayerAiScore: { type: Number, default: 0 },
 
-  // Judging Data (resets every turn)
+  // Judging Data (resets for every pitcher)
   // Stores: { "judgeUserId": { "targetUserId": pointsAllocated } }
   currentJudgingScores: { type: mongoose.Schema.Types.Mixed, default: {} },
 
