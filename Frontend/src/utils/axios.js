@@ -29,6 +29,7 @@ const isAuthEndpoint = (url = '') =>
   /\/auth\/(login|refresh|logout)(?:\?|$)/.test(url)
 
 api.interceptors.request.use((config) => {
+  config.withCredentials = true
   const token = useAuthStore.getState().token
   if (token) {
     config.headers ||= {}

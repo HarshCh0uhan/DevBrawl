@@ -14,8 +14,9 @@ import ShopPage from './pages/ShopPage.jsx'
 function ProtectedRoute({ children }) {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated)
   const hasHydrated = useAuthStore((state) => state.hasHydrated)
+  const isRestoring = useAuthStore((state) => state.isRestoring)
 
-  if (!hasHydrated) {
+  if (!hasHydrated || isRestoring) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-500 font-mono text-xs uppercase tracking-widest">
         Loading session...
@@ -28,10 +29,12 @@ function ProtectedRoute({ children }) {
 
 function AuthInitializer() {
   const restoreSession = useAuthStore((state) => state.restoreSession)
+  const hasHydrated = useAuthStore((state) => state.hasHydrated)
+  const isRestoring = useAuthStore((state) => state.isRestoring)
 
   useEffect(() => {
-    restoreSession()
-  }, [restoreSession])
+    if (hasHydrated && isRestoring) restoreSession()
+  }, [hasHydrated, isRestoring, restoreSession])
 
   return null
 }
@@ -50,7 +53,7 @@ createRoot(document.getElementById('root')).render(
       } />
       <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
       <Route path="/shop" element={<ProtectedRoute><ShopPage /></ProtectedRoute>} />
-      <Route path="/" element={<Navigate to="/login" replace />} />
+      <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
       <Route path="/room/:inviteCode" element={
           <ProtectedRoute>
             <RoomPage />

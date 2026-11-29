@@ -259,16 +259,27 @@ export default function Room() {
 
     socket.on('build-phase-started', (data) => {
       setMatchState('build_phase');
-      setMyQuestion(data.question || null);
       setBuildTimeLeft(Number(data.durationSec) || 0);
       hasSubmittedRef.current = Boolean(data.hasSubmitted);
       setHasSubmittedBuild(Boolean(data.hasSubmitted));
       setPitchData(null);
       setPitchResults(null);
       setSubmittedNotice('');
-      editorRef.current = null;
-      canvasRef.current = null;
       if (data.currentRound) setCurrentRound(data.currentRound);
+
+      // The room event intentionally contains no question. Request just this
+      // player's prompt so private questions never enter the shared broadcast.
+      socket.emit('request-my-question', { inviteCode: roomToken }, (res) => {
+        if (!res?.success) {
+          console.error('Could not load private build question:', res?.error);
+          return;
+        }
+        setMyQuestion(res.question || null);
+        setBuildTimeLeft(Number(res.durationSec) || 0);
+        hasSubmittedRef.current = Boolean(res.hasSubmitted);
+        setHasSubmittedBuild(Boolean(res.hasSubmitted));
+        if (res.currentRound) setCurrentRound(res.currentRound);
+      });
     });
 
     socket.on('player-submitted-build', (data) => {
