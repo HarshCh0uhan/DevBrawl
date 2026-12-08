@@ -1,12 +1,12 @@
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { validateRunCode } from '../validators/code.validators.js'
 import { isRateLimited } from '../utils/rateLimiter.js'
-import { executeCode } from '../utils/oneCompilerExecutor.js'
+import { executeWithStdin } from '../utils/oneCompilerExecutor.js'
 import { wrapCode } from './codeWrapper.js'
 
 /**
  * Manual "Run Code" button handler — no test cases, just executes
- * whatever the user typed and returns raw stdout/stderr.
+ * whatever the user typed (with optional stdin) and returns raw stdout/stderr.
  */
 export const executeBrawlCode = asyncHandler(async (req, res) => {
   // Validation failures use the same flat response contract as execution results.
@@ -21,6 +21,7 @@ export const executeBrawlCode = asyncHandler(async (req, res) => {
   }
 
   const { sourceCode, languageId } = req.body
+  const stdin = typeof req.body.stdin === 'string' ? req.body.stdin : ''
   const userId = req.user?._id?.toString() || req.ip
 
   if (isRateLimited(userId)) {
@@ -32,8 +33,8 @@ export const executeBrawlCode = asyncHandler(async (req, res) => {
   }
 
   // Network/API errors deliberately bubble to asyncHandler and the error middleware.
-  const finalCode = wrapCode(sourceCode, languageId)
-  const result = await executeCode(finalCode, languageId)
+  const finalCode = wrapCode(sourceCode, Number(languageId))
+  const result = await executeWithStdin(finalCode, Number(languageId), stdin)
 
   if (result.compilationFailed) {
     return res.status(200).json({
@@ -46,7 +47,8 @@ export const executeBrawlCode = asyncHandler(async (req, res) => {
     return res.status(200).json({
       success: false,
       status: 'Time Limit Exceeded',
-      output: 'Your code exceeded the time limit.',
+      output:
+        'Your code exceeded the time limit. If your program reads input, make sure the Input box is filled in.',
     })
   }
   if (result.code !== 0) {
