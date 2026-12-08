@@ -43,7 +43,7 @@ const buildUserPrompt = (topic, difficulty) => {
 Describe a realistic production scenario (for example a feed, chat system, ride matching or rate limiter).
 The promptLines must describe the scenario, the functional requirements and the non-functional requirements.
 The constraintsLines must list scale and reliability constraints (traffic, storage, latency, availability).
-Include exactly 5 design checkpoints as test cases: each "input" states a scenario/scale, each "expectedOutput" states the key components, data model and tradeoffs a strong answer must cover. Set isHidden: false on the first 2 and true on the last 3.`;
+    Return the scenario in promptLines and scale/latency/reliability constraints in constraintsLines. Set testCases to an empty array because System Design is evaluated through the design submission and peer review, not code execution.`;
   }
 
   return `Generate an interview coding challenge. Topic: ${topic}, Difficulty: ${difficulty}. Include exactly 5 test cases (2 sample cases with isHidden: false, 3 edge cases with isHidden: true).`;
@@ -92,7 +92,7 @@ const generateWithOpenRouter = async (topic, difficulty) => {
 // Provider order: Groq → OpenRouter (Nemotron)
 export const generateQuestion = async (topic, difficulty = "medium", problemOptions) => {
   const normalizedTopic = String(topic || "").toLowerCase();
-  if (["dsa", "arrays", "general programming", "system-design"].includes(normalizedTopic)) {
+  if (["dsa", "arrays", "general programming"].includes(normalizedTopic)) {
     try {
       return await getRandomProblem(problemOptions);
     } catch (err) {

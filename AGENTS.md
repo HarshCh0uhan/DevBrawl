@@ -4,7 +4,7 @@
 > Read this before EVERY task. No exceptions.
 
 ## 🎯 Core Mission
-Build **DevBrawl** — a competitive, turn-based real-time multiplayer coding arena.
+Build **DevBrawl** — a competitive real-time multiplayer coding arena with simultaneous coding and sequential judging.
 **Every decision must optimize for: competitive integrity, real-time responsiveness, and free-tier infrastructure.**
 
 ## 🔄 Git Workflow (MANDATORY)
@@ -77,10 +77,9 @@ Frontend (React + Vite)        Backend (Node.js + Express)
 
 ### The Game Loop (State Machine)
 1. `waiting`: Lobby phase. Players ready up. Host configures settings.
-2. `coding`: Active player writes code. Server locks room to new spectators.
-3. `explaining`: Active player's mic auto-unmutes via LiveKit.
-4. `judging`: Other players distribute 100 points from their Judging Pool.
-5. `finished`: Points tallied, Brawl-Points awarded, leaderboard shown.
+2. `build_phase`: All participants code/design simultaneously; server locks room to new spectators and enforces the shared deadline.
+3. `pitch_phase`: Participants explain and are judged sequentially; other players distribute 100 points from their Judging Pool.
+4. `finished`: Points tallied, Brawl-Points awarded, leaderboard shown.
 
 ## 💰 Current Stack
 | Service | Tier | Purpose |

@@ -57,6 +57,9 @@ export const submitSolution = asyncHandler(async (req, res) => {
 
   const question = await Question.findById(questionId);
   if (!question) throw new ApiError(404, "Question not found");
+  if (question.topic === "system-design" || question.testCases.length === 0) {
+    throw new ApiError(400, "System Design questions are evaluated through the design submission, not code execution");
+  }
 
   const finalCode = wrapCode(sourceCode, languageId);
   const executionResults = await executeAgainstTestCases(
@@ -116,9 +119,8 @@ export const submitSolution = asyncHandler(async (req, res) => {
     }, allPassed ? "All test cases passed!" : "Some test cases failed")
   );
 
-  // Turn advancement is owned by the Phase 12 judging engine
-  // (submit-code-turn -> explaining -> judging -> tally). Advancing here would
-  // move activePlayerId before the engine reads this submission's score.
+  // Submitting code records test results only. The simultaneous Build Phase
+  // advances when the game handler sees all participants submit or the timer expire.
 
   // Phase 2 AI scoring queue initialization
   queuePhase2Scoring(submission._id).catch((err) => {

@@ -1,13 +1,13 @@
 # DevBrawl ⚔️
 
-> **A competitive, turn-based multiplayer coding arena.**
+> **A competitive multiplayer coding arena with simultaneous coding and sequential judging.**
 
-DevBrawl is a real-time multiplayer game where developers compete in DSA and System Design challenges. Inspired by games like Skribbl.io, players take turns acting as the "Active Player" while others act as "Judges", evaluating explanations and distributing points.
+DevBrawl is a real-time multiplayer game where developers compete in DSA and System Design challenges. Participants code or design simultaneously, then explain sequentially while their peers judge and distribute points.
 
 ## 🎮 How it Works
-1. **Matchmaking:** Join a public queue or create a private lobby with friends.
+1. **Matchmaking:** Join a public queue (which starts a match when full) or create a private lobby with friends.
 2. **Lobby Settings:** The host chooses the topic (DSA or System Design), difficulty, rounds, and code/explain timers. Both the Monaco editor and Excalidraw canvas stay available in every mode.
-3. **The Coding Phase:** The active player solves a problem in Monaco Editor or sketches the design on the canvas.
+3. **The Coding Phase:** All participants solve their assigned DSA problem in Monaco Editor or sketch their System Design on the canvas at the same time.
 4. **The Explanation Phase:** The active player's mic unmutes. They explain their logic.
 5. **The Judging Phase:** Other players distribute 100 points based on clarity and confidence. System Design rounds award no AI base score.
 6. **The Economy:** Win matches to earn **Brawl-Points**, used to buy avatars in the Shop and climb the Global Leaderboard.
@@ -16,7 +16,7 @@ DevBrawl is a real-time multiplayer game where developers compete in DSA and Sys
 - **Frontend:** React, Vite, Zustand, Monaco, Excalidraw, LiveKit.
 - **Backend:** Node.js, Express, Socket.io, Mongoose.
 - **Code Execution:** OneCompiler via RapidAPI.
-- **AI:** Groq / OpenRouter (for match commentary and empty-catalog question fallback).
+- **AI:** Groq / OpenRouter (for match commentary, AlgoBlazer question fallback, and System Design questions).
 
 ## Question Source
 - DSA questions are selected randomly from the public AlgoBlazer sitemap and fetched from its problem API; the catalog is refreshed at boot and daily.
