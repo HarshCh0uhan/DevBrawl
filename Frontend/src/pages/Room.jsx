@@ -24,6 +24,21 @@ const parseCanvasElements = (canvas) => {
   }
 };
 
+const parseTimeInput = (value) => {
+  const parts = String(value).split(':');
+  let seconds;
+  if (parts.length === 3) {
+    seconds = (Number.parseInt(parts[0], 10) * 3600)
+      + (Number.parseInt(parts[1], 10) * 60)
+      + Number.parseInt(parts[2], 10);
+  } else if (parts.length === 2) {
+    seconds = (Number.parseInt(parts[0], 10) * 60) + Number.parseInt(parts[1], 10);
+  } else {
+    seconds = Number.parseInt(parts[0], 10) || 0;
+  }
+  return Number.isFinite(seconds) ? seconds : null;
+};
+
 function QuestionBrief({ question }) {
   if (!question) {
     return (
@@ -187,6 +202,7 @@ export default function Room() {
   const [messages, setMessages] = useState([]);
   const [chatInput, setChatInput] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
+  const [timeDrafts, setTimeDrafts] = useState({});
 
   const editorRef = useRef(null);
   const canvasRef = useRef(null);
@@ -479,6 +495,22 @@ export default function Room() {
       } else {
         setSettings(settings);
       }
+    });
+  };
+
+  const handleTimeDraftChange = (key, value, maxSeconds) => {
+    setTimeDrafts((previous) => ({ ...previous, [key]: value }));
+    const seconds = parseTimeInput(value);
+    if (seconds === null) return;
+    const clamped = Math.max(30, Math.min(maxSeconds, seconds));
+    handleUpdateSettings(key, clamped);
+  };
+
+  const handleTimeDraftBlur = (key) => {
+    setTimeDrafts((previous) => {
+      const next = { ...previous };
+      delete next[key];
+      return next;
     });
   };
 
@@ -959,31 +991,39 @@ export default function Room() {
                 />
               </label>
 
-              <label className="block">
-                <span className="text-[10px] font-bold uppercase text-slate-500">Build Time (Sec)</span>
+              <div>
+                <label htmlFor="build-time-input" className="text-[10px] font-bold uppercase text-slate-500">Build Time (HH:MM:SS)</label>
                 <input
-                  type="number"
-                  min="30"
-                  max="600"
-                  step="30"
-                  value={settings.codeTimeSec}
-                  onChange={(event) => handleUpdateSettings('codeTimeSec', Number.parseInt(event.target.value, 10))}
-                  className="mt-1 w-full rounded border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+                  id="build-time-input"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  spellCheck="false"
+                  placeholder="00:03:00"
+                  value={timeDrafts.codeTimeSec ?? formatTime(settings.codeTimeSec)}
+                  onFocus={() => setTimeDrafts((previous) => ({ ...previous, codeTimeSec: formatTime(settings.codeTimeSec) }))}
+                  onChange={(event) => handleTimeDraftChange('codeTimeSec', event.target.value, 600)}
+                  onBlur={() => handleTimeDraftBlur('codeTimeSec')}
+                  className="mt-1 w-full rounded border border-slate-700 bg-slate-950 p-2 text-xs text-white font-mono"
                 />
-              </label>
+              </div>
 
-              <label className="block">
-                <span className="text-[10px] font-bold uppercase text-slate-500">Pitch Time (Sec)</span>
+              <div>
+                <label htmlFor="pitch-time-input" className="text-[10px] font-bold uppercase text-slate-500">Pitch Time (HH:MM:SS)</label>
                 <input
-                  type="number"
-                  min="30"
-                  max="300"
-                  step="30"
-                  value={settings.explainTimeSec}
-                  onChange={(event) => handleUpdateSettings('explainTimeSec', Number.parseInt(event.target.value, 10))}
-                  className="mt-1 w-full rounded border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+                  id="pitch-time-input"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  spellCheck="false"
+                  placeholder="00:01:30"
+                  value={timeDrafts.explainTimeSec ?? formatTime(settings.explainTimeSec)}
+                  onFocus={() => setTimeDrafts((previous) => ({ ...previous, explainTimeSec: formatTime(settings.explainTimeSec) }))}
+                  onChange={(event) => handleTimeDraftChange('explainTimeSec', event.target.value, 300)}
+                  onBlur={() => handleTimeDraftBlur('explainTimeSec')}
+                  className="mt-1 w-full rounded border border-slate-700 bg-slate-950 p-2 text-xs text-white font-mono"
                 />
-              </label>
+              </div>
             </aside>
           )}
         </div>
