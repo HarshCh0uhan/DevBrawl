@@ -203,14 +203,16 @@ export const beginBuildPhase = async (io, inviteCode) => {
 export const registerGameHandlers = (io, socket) => {
 
   // Return only the authenticated participant's question and current timer.
+  // Accepts build_phase and pitch_phase so a delayed request cannot race the
+  // build -> pitch transition and crash the client with a stale "not active" reply.
   socket.on("request-my-question", async (payload, callback) => {
     try {
       const inviteCode = payload?.inviteCode?.toUpperCase();
       if (!inviteCode) return callback?.({ success: false, error: "inviteCode is required" });
 
       const room = await Room.findOne({ inviteCode });
-      if (!room || room.matchState !== "build_phase") {
-        return callback?.({ success: false, error: "Build phase is not active" });
+      if (!room || !["build_phase", "pitch_phase"].includes(room.matchState)) {
+        return callback?.({ success: false, error: "Not in build or pitch phase" });
       }
 
       const userId = socket.user._id.toString();

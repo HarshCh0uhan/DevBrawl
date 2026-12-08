@@ -6,8 +6,7 @@ import '@excalidraw/excalidraw/index.css';
 import { socket } from '../utils/socket';
 import { useAuthStore } from '../store/authStore';
 import { useRoomStore } from '../store/roomStore';
-import MonacoEditor from '../components/MonacoEditor';
-import CollaborativeCanvas from '../components/ExcalidrawCanvas';
+import BuildWorkspace from '../components/BuildWorkspace';
 import JudgingOverlay from '../components/JudgingOverlay';
 import ArenaLeaderboard from '../components/leaderBoard';
 import VoiceCall from '../components/VoiceCall';
@@ -187,6 +186,7 @@ export default function Room() {
     maxPlayers: 4,
   });
   const [myQuestion, setMyQuestion] = useState(null);
+  const [questionError, setQuestionError] = useState('');
   const [buildTimeLeft, setBuildTimeLeft] = useState(0);
   const [explainTimeLeft, setExplainTimeLeft] = useState(0);
   const [hasSubmittedBuild, setHasSubmittedBuild] = useState(false);
@@ -209,6 +209,7 @@ export default function Room() {
   const canvasRef = useRef(null);
   const hasSubmittedRef = useRef(false);
   const noticeTimerRef = useRef(null);
+  const questionRetryTimerRef = useRef(null);
 
   const applyRoomSnapshot = useCallback((data) => {
     if (!data) return;
@@ -223,6 +224,43 @@ export default function Room() {
     setCurrentRound(data.currentRound || 1);
     setMatchState(data.matchState || 'waiting');
   }, [user?._id]);
+
+  // A build -> pitch transition can complete between the server emitting
+  // build-phase-started and this client's question request. Retry once so a
+  // late request still resolves instead of leaving the player on a blank pane.
+  const requestMyQuestion = useCallback(() => {
+    if (!roomCode) return;
+    if (questionRetryTimerRef.current) {
+      clearTimeout(questionRetryTimerRef.current);
+      questionRetryTimerRef.current = null;
+    }
+
+    const request = (attempt) => {
+      socket.emit('request-my-question', { inviteCode: roomCode }, (res) => {
+        if (res?.success) {
+          setQuestionError('');
+          setMyQuestion(res.question || null);
+          setBuildTimeLeft(Number(res.durationSec) || 0);
+          hasSubmittedRef.current = Boolean(res.hasSubmitted);
+          setHasSubmittedBuild(Boolean(res.hasSubmitted));
+          if (res.currentRound) setCurrentRound(res.currentRound);
+          return;
+        }
+
+        if (attempt < 1) {
+          setQuestionError('');
+          questionRetryTimerRef.current = setTimeout(() => {
+            request(attempt + 1);
+          }, 800);
+          return;
+        }
+
+        setQuestionError(res?.error || 'Question request failed after a retry.');
+      });
+    };
+
+    request(0);
+  }, [roomCode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -255,12 +293,14 @@ export default function Room() {
         if (state.matchState === 'build_phase') {
           setMatchState('build_phase');
           setMyQuestion(state.question || null);
+          setQuestionError('');
           setBuildTimeLeft(Number(state.durationSec) || 0);
           hasSubmittedRef.current = Boolean(state.hasSubmitted);
           setHasSubmittedBuild(Boolean(state.hasSubmitted));
           setPitchData(null);
           setPitchResults(null);
           setCurrentRound(state.currentRound || 1);
+          if (!state.question) requestMyQuestion();
         } else if (state.matchState === 'pitch_phase' && state.pitch) {
           setMatchState('pitch_phase');
           setPitchData(state.pitch);
@@ -301,21 +341,13 @@ export default function Room() {
       setPitchData(null);
       setPitchResults(null);
       setSubmittedNotice('');
+      setQuestionError('');
       if (data.currentRound) setCurrentRound(data.currentRound);
 
       // The room event intentionally contains no question. Request just this
       // player's prompt so private questions never enter the shared broadcast.
-      socket.emit('request-my-question', { inviteCode: roomToken }, (res) => {
-        if (!res?.success) {
-          console.error('Could not load private build question:', res?.error);
-          return;
-        }
-        setMyQuestion(res.question || null);
-        setBuildTimeLeft(Number(res.durationSec) || 0);
-        hasSubmittedRef.current = Boolean(res.hasSubmitted);
-        setHasSubmittedBuild(Boolean(res.hasSubmitted));
-        if (res.currentRound) setCurrentRound(res.currentRound);
-      });
+      // The request retries once if it lands during a phase transition.
+      requestMyQuestion();
     });
 
     socket.on('player-submitted-build', (data) => {
@@ -330,6 +362,7 @@ export default function Room() {
       setExplainTimeLeft(Number(data.explainTimeSec) || 0);
       setPitchResults(null);
       setSubmittedNotice('');
+      setQuestionError('');
       if (data.currentRound) setCurrentRound(data.currentRound);
     });
 
@@ -353,6 +386,7 @@ export default function Room() {
       setHasSubmittedBuild(false);
       setPitchData(null);
       setPitchResults(null);
+      setQuestionError('');
     });
 
     socket.on('build-phase-failed', (data) => {
@@ -405,10 +439,14 @@ export default function Room() {
       socket.off('room-updated');
 
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      if (questionRetryTimerRef.current) {
+        clearTimeout(questionRetryTimerRef.current);
+        questionRetryTimerRef.current = null;
+      }
       store.clearRoomStore();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inviteCode, isVerified, navigate]);
+  }, [inviteCode, isVerified, navigate, requestMyQuestion]);
 
   useEffect(() => {
     if (!isVerified) return undefined;
@@ -589,114 +627,24 @@ export default function Room() {
 
   if (matchState === 'build_phase') {
     return (
-      <div className="flex h-screen flex-col bg-slate-950 font-mono text-slate-200">
-        <header className="flex shrink-0 flex-col justify-between gap-3 border-b border-slate-800 bg-slate-900 p-4 sm:flex-row sm:items-center">
-          <div className="min-w-0 text-left">
-            <div className="text-xxs font-black uppercase tracking-widest text-slate-500">
-              Build Phase · Round {currentRound}
-            </div>
-            <h2 className="truncate text-xl font-bold text-white">
-              {myQuestion?.title || 'Preparing your question...'}
-            </h2>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {submittedNotice && (
-              <span className="text-xxs font-bold uppercase tracking-wider text-emerald-400">
-                {submittedNotice}
-              </span>
-            )}
-            <div className={`text-3xl font-mono font-black tracking-widest ${buildTimeLeft < 60 ? 'text-red-500 animate-pulse' : 'text-amber-500'}`}>
-              {formatTime(buildTimeLeft)}
-            </div>
-            <button
-              onClick={() => handleSubmitBuild(false)}
-              disabled={hasSubmittedBuild}
-              className={`rounded px-6 py-2 text-xs font-black uppercase tracking-wider transition ${
-                hasSubmittedBuild
-                  ? 'cursor-not-allowed bg-slate-800 text-slate-500'
-                  : 'bg-emerald-600 text-white hover:bg-emerald-500'
-              }`}
-            >
-              {hasSubmittedBuild ? 'Submitted' : 'Submit Build'}
-            </button>
-            <button
-              onClick={handleLeave}
-              className="rounded border border-slate-700 bg-slate-800/40 px-3 py-2 text-xxs font-black uppercase tracking-wider text-slate-400 hover:border-red-900 hover:bg-red-950 hover:text-red-400"
-            >
-              Leave
-            </button>
-          </div>
-        </header>
-
-        <div className="flex flex-1 gap-3 overflow-hidden p-3">
-          <aside className="hidden w-80 shrink-0 overflow-y-auto rounded border-2 border-slate-800 bg-slate-900 p-4 lg:block">
-            <QuestionBrief question={myQuestion} />
-          </aside>
-
-          <div className="flex min-w-0 flex-1 flex-col gap-3 xl:flex-row">
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded border-2 border-slate-800 bg-slate-900">
-              <div className="flex shrink-0 items-center gap-2 border-b border-slate-800 bg-slate-950 px-3 py-2">
-                <label htmlFor="build-language" className="text-xxs font-black uppercase tracking-wider text-slate-500">
-                  Language
-                </label>
-                <select
-                  id="build-language"
-                  value={selectedLanguage}
-                  onChange={(event) => setSelectedLanguage(event.target.value)}
-                  disabled={hasSubmittedBuild}
-                  className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white disabled:opacity-50"
-                >
-                  <option value="javascript">JavaScript</option>
-                  <option value="python">Python</option>
-                  <option value="cpp">C++</option>
-                  <option value="java">Java</option>
-                  <option value="go">Go</option>
-                  <option value="rust">Rust</option>
-                </select>
-              </div>
-              <div className="relative min-h-0 flex-1">
-                <MonacoEditor
-                  roomId={roomCode}
-                  language={selectedLanguage}
-                  languageId={JUDGE0_LANGUAGES[selectedLanguage]}
-                  readOnly={hasSubmittedBuild}
-                  isIsolated
-                  defaultStdin={(myQuestion?.testCases || []).find((tc) => !tc.isHidden)?.input ?? ''}
-                  onMount={(editor) => { editorRef.current = editor; }}
-                />
-                {hasSubmittedBuild && (
-                  <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-slate-950/75">
-                    <span className="text-lg font-black uppercase tracking-widest text-emerald-400">
-                      Build Submitted
-                    </span>
-                    <span className="text-xs uppercase tracking-wider text-slate-400">
-                      Waiting for the other players...
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="relative flex-1 overflow-hidden rounded border-2 border-slate-800 bg-slate-900">
-              <CollaborativeCanvas
-                roomId={roomCode}
-                isIsolated
-                onMount={(api) => { canvasRef.current = api; }}
-              />
-              {hasSubmittedBuild && (
-                <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-slate-950/75">
-                  <span className="text-lg font-black uppercase tracking-widest text-emerald-400">
-                    Canvas Submitted
-                  </span>
-                  <span className="text-xs uppercase tracking-wider text-slate-400">
-                    Waiting for the other players...
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+      <>
+        <BuildWorkspace
+          roomCode={roomCode}
+          currentRound={currentRound}
+          question={myQuestion}
+          questionError={questionError}
+          onRetryQuestion={requestMyQuestion}
+          timeLeft={buildTimeLeft}
+          hasSubmitted={hasSubmittedBuild}
+          submittedNotice={submittedNotice}
+          selectedLanguage={selectedLanguage}
+          onLanguageChange={setSelectedLanguage}
+          onSubmit={() => handleSubmitBuild(false)}
+          onLeave={handleLeave}
+          onEditorMount={(editor) => { editorRef.current = editor; }}
+          onCanvasMount={(api) => { canvasRef.current = api; }}
+          defaultStdin={(myQuestion?.testCases || []).find((tc) => !tc.isHidden)?.input ?? ''}
+        />
         <RoomChat
           open={chatOpen}
           onToggle={() => setChatOpen((open) => !open)}
@@ -705,7 +653,7 @@ export default function Room() {
           onInputChange={setChatInput}
           onSend={handleSendMessage}
         />
-      </div>
+      </>
     );
   }
 
