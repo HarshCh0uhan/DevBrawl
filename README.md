@@ -7,7 +7,7 @@ DevBrawl is a real-time multiplayer game where developers compete in DSA and Sys
 ## 🎮 How it Works
 1. **Matchmaking:** Join a public queue (which starts a match when full) or create a room and share its invite code.
 2. **Lobby Settings:** The host chooses the topic (DSA or System Design), difficulty, rounds, and code/explain timers. Both the Monaco editor and Excalidraw canvas stay available in every mode.
-3. **The Coding Phase:** All participants solve their assigned DSA problem in Monaco Editor or sketch their System Design on the canvas at the same time.
+3. **The Coding Phase:** All participants solve their private challenge in a LeetCode-style three-pane workspace: problem statement, Monaco editor, and a private Excalidraw whiteboard. Editor and canvas stay isolated until submission, and a delayed question request retries once across the build-to-pitch transition.
 4. **The Explanation Phase:** The active player's mic unmutes. They explain their logic.
 5. **The Judging Phase:** Other players distribute 100 points based on clarity and confidence. System Design rounds award no AI base score.
 6. **The Economy:** Win matches to earn **Brawl-Points**, used to buy avatars in the Shop and climb the Global Leaderboard.
