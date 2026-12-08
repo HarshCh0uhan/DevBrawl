@@ -10,6 +10,7 @@ import compilerRouter from './src/routes/compiler.routes.js';
 import submissionRouter from './src/routes/submission.routes.js';
 import questionRouter from './src/routes/question.routes.js';
 import shopRoutes from './src/routes/shop.routes.js';
+import roomRouter from './src/routes/room.routes.js';
 import errorMiddleware from './src/middlewares/error.middleware.js';
 
 const app = express();
@@ -70,6 +71,7 @@ app.use('/api/v1/compiler', compilerRouter);
 app.use('/api/v1/submissions', submissionRouter);
 app.use('/api/v1/questions', questionRouter);
 app.use('/api/v1/shop', shopRoutes);
+app.use('/api/v1/rooms', roomRouter);
 app.use(errorMiddleware);
 
 export default app;
