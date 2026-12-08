@@ -203,6 +203,7 @@ export default function Room() {
   const [chatInput, setChatInput] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
   const [timeDrafts, setTimeDrafts] = useState({});
+  const [copied, setCopied] = useState(false);
 
   const editorRef = useRef(null);
   const canvasRef = useRef(null);
@@ -531,6 +532,12 @@ export default function Room() {
     navigate('/dashboard');
   };
 
+  const handleLeaveLobby = () => {
+    socket.emit('leave-room', { inviteCode });
+    socket.disconnect();
+    navigate('/dashboard');
+  };
+
   const isHost = Boolean(hostId) && String(hostId) === String(user?._id);
   const isActivePlayer = String(pitchData?.activePlayerId) === String(user?._id);
   const isSystemDesign = String(pitchData?.question?.topic || '').toLowerCase() === 'system-design';
@@ -824,6 +831,10 @@ export default function Room() {
 
     const handleCopyCode = () => {
       navigator.clipboard.writeText(inviteCode);
+      setCopied(true);
+      setTimeout(() => {
+        setCopied(false);
+      }, 2000);
     };
 
     return (
@@ -843,9 +854,13 @@ export default function Room() {
                 </div>
                 <button
                   onClick={handleCopyCode}
-                  className="px-3 py-1 text-xs font-black bg-slate-800 hover:bg-slate-700 text-slate-200 rounded border-2 border-slate-700 transition cursor-pointer uppercase"
+                  className={`px-3 py-1 text-xs font-black rounded border-2 transition-all duration-200 uppercase cursor-pointer ${
+                    copied
+                      ? 'bg-emerald-500 border-emerald-400 text-white shadow-[0_0_10px_rgba(16,185,129,0.5)]'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                  }`}
                 >
-                  Copy
+                  {copied ? 'Copied!' : 'Copy'}
                 </button>
               </div>
             </div>
@@ -924,26 +939,34 @@ export default function Room() {
               ))}
             </div>
 
-            <div className="border-t-4 border-slate-950 pt-4 mt-4 space-y-3">
-              {isHost ? (
-                <button
-                  onClick={startMatch}
-                  className="w-full rounded-lg border-4 border-slate-950 py-3 text-sm font-black tracking-widest uppercase transition bg-blue-600 hover:bg-blue-500 text-white cursor-pointer shadow-md"
-                >
-                  Launch Workspace Session ⚔️
-                </button>
-              ) : (
-                <button
-                  onClick={toggleReady}
-                  className={`w-full rounded-lg border-4 border-slate-950 py-3 text-sm font-black tracking-widest uppercase transition ${
-                    isReady
-                      ? 'bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer'
-                      : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
-                  }`}
-                >
-                  {isReady ? '✓ Ready — Click to Unready' : 'Ready Up'}
-                </button>
-              )}
+            <div className="border-t-4 border-slate-950 pt-4 mt-4 flex gap-4">
+              <div className="flex-1">
+                {isHost ? (
+                  <button
+                    onClick={startMatch}
+                    className="w-full rounded-lg border-4 border-slate-950 py-3 text-sm font-black tracking-widest uppercase transition bg-blue-600 hover:bg-blue-500 text-white cursor-pointer shadow-md"
+                  >
+                    Launch Workspace Session ⚔️
+                  </button>
+                ) : (
+                  <button
+                    onClick={toggleReady}
+                    className={`w-full rounded-lg border-4 border-slate-950 py-3 text-sm font-black tracking-widest uppercase transition ${
+                      isReady
+                        ? 'bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
+                    }`}
+                  >
+                    {isReady ? '✓ Ready — Click to Unready' : 'Ready Up'}
+                  </button>
+                )}
+              </div>
+              <button
+                onClick={handleLeaveLobby}
+                className="px-6 rounded-lg bg-slate-950 border-4 border-slate-950 py-3 text-sm font-black text-slate-400 tracking-widest uppercase transition hover:bg-red-950 hover:text-red-400 hover:border-red-900 cursor-pointer shadow-md"
+              >
+                Leave
+              </button>
             </div>
             </div>
           </div>
