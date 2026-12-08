@@ -23,6 +23,7 @@ DevBrawl is a real-time multiplayer game where developers compete in DSA and Sys
 - AlgoBlazer allows 60 requests per minute. The backend uses a process-local token bucket, and problem details are fetched lazily rather than during catalog refresh.
 - AlgoBlazer supplies sample cases only. These cases are visible (`isHidden: false`), so they do not provide hidden anti-cheat coverage. AI question generation is the fallback if AlgoBlazer cannot supply a question.
 - Round 1 coding and System Design phase 1 are simultaneous, with a server-authoritative 30-minute deadline; explanations and judging remain sequential per player.
+- The editor's Run_Code button accepts optional stdin via an Input box (prefilled with the first visible sample input). Programs that read stdin hang until OneCompiler's 5s kill if no input is supplied.
 
 ## 🚀 Running Locally
 

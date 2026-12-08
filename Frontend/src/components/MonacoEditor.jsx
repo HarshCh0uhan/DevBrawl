@@ -15,6 +15,8 @@ export default function MonacoEditor({
   isSubmitting = false,
   // 🧱 Build-phase isolation: no live socket syncing.
   isIsolated = false,
+  // Prefilled stdin for the Run_Code Input box (e.g. first visible sample input)
+  defaultStdin = '',
   onMount
 }) {
   const editorRef = useRef(null)
@@ -24,6 +26,13 @@ export default function MonacoEditor({
   const [isRunning, setIsRunning] = useState(false)
   const [terminalOutput, setTerminalOutput] = useState('Terminal ready. Execution via cloud sandbox enabled.')
   const [executionStatus, setExecutionStatus] = useState('')
+  const [stdin, setStdin] = useState(defaultStdin)
+  const stdinEdited = useRef(false)
+
+  // Keep the Input box synced with the sample input until the user edits it.
+  useEffect(() => {
+    if (!stdinEdited.current) setStdin(defaultStdin)
+  }, [defaultStdin])
 
   const handleEditorMount = (editor) => {
     editorRef.current = editor
@@ -106,7 +115,8 @@ export default function MonacoEditor({
       const response = await api.post('compiler/run-code', {
         sourceCode,
         languageId,
-        roomId
+        roomId,
+        stdin
       })
 
       const { success, status, output, stderr } = response.data
@@ -210,7 +220,7 @@ export default function MonacoEditor({
       </div>
 
       {/* Terminal drawer */}
-      <div className={`border-t border-slate-800 bg-slate-900 transition-all duration-200 flex flex-col shrink-0 z-30 ${consoleOpen ? 'h-52' : 'h-8'}`}>
+      <div className={`border-t border-slate-800 bg-slate-900 transition-all duration-200 flex flex-col shrink-0 z-30 ${consoleOpen ? 'h-72' : 'h-8'}`}>
         <div
           onClick={() => setConsoleOpen(!consoleOpen)}
           className="bg-slate-950 border-b border-slate-800 px-4 py-1.5 flex items-center justify-between cursor-pointer select-none"
@@ -225,6 +235,28 @@ export default function MonacoEditor({
           </div>
           <span className="text-slate-500 text-xs font-black font-mono">{consoleOpen ? '▼' : '▲'}</span>
         </div>
+        {consoleOpen && (
+          <div className="border-b border-slate-800 bg-slate-950 px-4 py-2 shrink-0">
+            <label
+              htmlFor="run-code-stdin"
+              className="block text-[10px] font-black tracking-widest text-slate-500 uppercase mb-1"
+            >
+              Input_Stdin
+            </label>
+            <textarea
+              id="run-code-stdin"
+              value={stdin}
+              onChange={(e) => {
+                stdinEdited.current = true
+                setStdin(e.target.value)
+              }}
+              rows={3}
+              spellCheck={false}
+              placeholder="Program input goes here (one value per line)"
+              className="w-full resize-none rounded border border-slate-700 bg-slate-900 p-2 font-mono text-xs text-slate-200 outline-none focus:border-blue-500/60"
+            />
+          </div>
+        )}
         <div className="flex-1 p-4 overflow-y-auto font-mono text-xs text-left bg-slate-950/40 text-slate-300 selection:bg-slate-800 break-all whitespace-pre-wrap">
           {terminalOutput}
         </div>

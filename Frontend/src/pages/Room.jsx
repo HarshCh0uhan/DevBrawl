@@ -607,6 +607,7 @@ export default function Room() {
                   languageId={JUDGE0_LANGUAGES[selectedLanguage]}
                   readOnly={hasSubmittedBuild}
                   isIsolated
+                  defaultStdin={(myQuestion?.testCases || []).find((tc) => !tc.isHidden)?.input ?? ''}
                   onMount={(editor) => { editorRef.current = editor; }}
                 />
                 {hasSubmittedBuild && (
