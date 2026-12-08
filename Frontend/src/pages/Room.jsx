@@ -163,6 +163,14 @@ export default function Room() {
   const roomCode = inviteCode?.toUpperCase() || '';
 
   const [matchState, setMatchState] = useState('waiting');
+  const [settings, setSettings] = useState({
+    topic: 'dsa',
+    difficulty: 'medium',
+    rounds: 3,
+    codeTimeSec: 180,
+    explainTimeSec: 90,
+    maxPlayers: 4,
+  });
   const [myQuestion, setMyQuestion] = useState(null);
   const [buildTimeLeft, setBuildTimeLeft] = useState(0);
   const [explainTimeLeft, setExplainTimeLeft] = useState(0);
@@ -188,6 +196,7 @@ export default function Room() {
   const applyRoomSnapshot = useCallback((data) => {
     if (!data) return;
     setParticipants(data.participants || []);
+    setSettings((previous) => ({ ...previous, ...(data.settings || {}) }));
     const normalizedHostId = data.hostId?._id || data.hostId;
     setHostId(normalizedHostId ? String(normalizedHostId) : null);
     const myParticipant = data.participants?.find(
@@ -355,6 +364,9 @@ export default function Room() {
         );
         setIsReady(Boolean(myParticipant?.isReady));
       }
+      if (data.settings) {
+        setSettings((previous) => ({ ...previous, ...data.settings }));
+      }
     });
 
     if (!socket.connected) socket.connect();
@@ -451,6 +463,22 @@ export default function Room() {
   const startMatch = () => {
     socket.emit('start-room-session', { inviteCode: roomCode }, (res) => {
       if (!res?.success) alert(res?.error || 'Could not start the match');
+    });
+  };
+
+  const handleUpdateSettings = (key, value) => {
+    if (typeof value === 'number' && !Number.isFinite(value)) return;
+    const newSettings = { ...settings, [key]: value };
+    setSettings(newSettings);
+    socket.emit('update-settings', {
+      inviteCode: roomCode,
+      settings: newSettings,
+    }, (res) => {
+      if (res?.success) {
+        setSettings((previous) => ({ ...previous, ...(res.settings || {}) }));
+      } else {
+        setSettings(settings);
+      }
     });
   };
 
@@ -763,79 +791,136 @@ export default function Room() {
     const allReady = participants.length > 0 && participants.every((participant) => participant.isReady);
 
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-slate-950 p-6 font-mono text-slate-200 sm:p-8">
-        <div className="w-full max-w-2xl space-y-6">
-          <header className="text-center">
-            <p className="text-xxs font-black uppercase tracking-widest text-slate-500">
-              DevBrawl · {store.settings.topic} · {store.settings.difficulty}
-            </p>
-            <h1 className="mt-2 text-3xl font-black uppercase text-white">
-              Lobby: {roomCode}
-            </h1>
-            <p className="mt-1 text-xs text-slate-500">Waiting for players to ready up...</p>
-          </header>
+      <div className="flex min-h-screen flex-col items-center justify-center bg-slate-950 p-8 font-mono text-slate-200">
+        <div className="flex w-full max-w-5xl flex-col gap-8 md:flex-row">
+          <div className="flex-1 space-y-6">
+            <header className="text-center md:text-left">
+              <p className="mb-2 text-xs uppercase tracking-widest text-slate-500">
+                DevBrawl · {settings.topic.toUpperCase()} · {settings.difficulty.toUpperCase()}
+              </p>
+              <h1 className="text-3xl font-black uppercase text-white">Lobby: {roomCode}</h1>
+              <p className="mt-1 text-xs text-slate-500">Waiting for players to ready up...</p>
+            </header>
 
-          <section className="rounded-xl border-2 border-slate-800 bg-slate-900 p-6">
-            <h2 className="mb-4 border-b border-slate-800 pb-2 text-sm font-black uppercase tracking-widest text-slate-400">
-              Players ({participants.length}/{store.settings.maxPlayers})
-            </h2>
-            <div className="space-y-2">
-              {participants.map((participant) => (
-                <div
-                  key={participant.userId}
-                  className="flex items-center justify-between rounded bg-slate-950 p-3"
-                >
-                  <span className="text-sm font-bold text-white">
-                    {participant.username}
-                    {String(participant.userId) === String(hostId) && (
-                      <span className="ml-2 text-xxs uppercase tracking-wider text-amber-400">Host</span>
-                    )}
-                  </span>
-                  <span className={`text-xs font-black uppercase ${participant.isReady ? 'text-emerald-400' : 'text-slate-500'}`}>
-                    {participant.isReady ? '✅ Ready' : '⏳ Waiting'}
-                  </span>
-                </div>
-              ))}
-              {participants.length === 0 && (
-                <p className="py-4 text-center text-xs text-slate-600">Joining room...</p>
-              )}
-            </div>
-          </section>
+            <section className="rounded-xl border-2 border-slate-800 bg-slate-900 p-6 shadow-xl">
+              <h2 className="mb-4 border-b border-slate-800 pb-2 text-sm font-black uppercase tracking-widest text-slate-400">
+                Players ({participants.length} / {settings.maxPlayers})
+              </h2>
+              <div className="space-y-2">
+                {participants.map((participant) => (
+                  <div key={participant.userId} className="flex items-center justify-between rounded border border-slate-800 bg-slate-950 p-3">
+                    <span className="text-sm font-bold text-white">
+                      {participant.username}
+                      {String(participant.userId) === String(hostId) && (
+                        <span className="ml-2 text-xs text-amber-500">HOST</span>
+                      )}
+                    </span>
+                    <span className={`text-xs font-black uppercase ${participant.isReady ? 'text-emerald-400' : 'text-slate-500'}`}>
+                      {participant.isReady ? '✅ Ready' : '⏳ Waiting'}
+                    </span>
+                  </div>
+                ))}
+                {participants.length === 0 && (
+                  <p className="py-4 text-center text-xs text-slate-600">Joining room...</p>
+                )}
+              </div>
+            </section>
 
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <button
-              onClick={toggleReady}
-              className={`flex-1 rounded py-3 font-black uppercase tracking-widest transition ${
-                isReady
-                  ? 'bg-slate-800 text-slate-400 hover:bg-slate-700'
-                  : 'bg-emerald-600 text-white hover:bg-emerald-500'
-              }`}
-            >
-              {isReady ? 'Unready' : 'Ready Up'}
-            </button>
-            {isHost && (
+            <div className="flex flex-col gap-3 sm:flex-row">
               <button
-                onClick={startMatch}
-                disabled={!allReady || participants.length < 2}
-                className={`flex-1 rounded py-3 font-black uppercase tracking-widest text-white transition ${
-                  allReady && participants.length >= 2
-                    ? 'bg-blue-600 hover:bg-blue-500'
-                    : 'cursor-not-allowed bg-slate-800 text-slate-500'
-                }`}
+                onClick={toggleReady}
+                className={`flex-1 rounded py-3 font-black uppercase tracking-widest transition ${isReady ? 'bg-slate-800 text-slate-400' : 'bg-emerald-600 text-white hover:bg-emerald-500'}`}
               >
-                Start Match
+                {isReady ? 'Unready' : 'Ready Up'}
               </button>
-            )}
-            <button
-              onClick={handleLeave}
-              className="rounded border border-slate-700 px-4 py-3 text-xs font-black uppercase tracking-wider text-slate-400 hover:border-red-900 hover:text-red-400"
-            >
-              Leave
-            </button>
+              {isHost && (
+                <button
+                  onClick={startMatch}
+                  disabled={!allReady || participants.length < 2}
+                  className={`flex-1 rounded py-3 font-black uppercase tracking-widest text-white shadow-lg ${allReady && participants.length >= 2 ? 'bg-blue-600 hover:bg-blue-500' : 'cursor-not-allowed bg-slate-800 text-slate-500'}`}
+                >
+                  Start Match
+                </button>
+              )}
+              <button
+                onClick={handleLeave}
+                className="rounded border border-slate-700 px-4 py-3 text-xs font-black uppercase tracking-wider text-slate-400 hover:border-red-900 hover:text-red-400"
+              >
+                Leave
+              </button>
+            </div>
           </div>
-          <p className="text-center text-[10px] uppercase tracking-wider text-slate-600">
-            {store.settings.rounds} rounds · {store.settings.codeTimeSec}s build · {store.settings.explainTimeSec}s pitch
-          </p>
+
+          {isHost && (
+            <aside className="h-fit w-full space-y-4 rounded-xl border-2 border-slate-800 bg-slate-900 p-6 shadow-xl md:w-72">
+              <h3 className="border-b border-slate-800 pb-2 text-center text-xs font-black uppercase tracking-widest text-slate-400">
+                Match Settings
+              </h3>
+
+              <label className="block">
+                <span className="text-[10px] font-bold uppercase text-slate-500">Topic</span>
+                <select
+                  value={settings.topic}
+                  onChange={(event) => handleUpdateSettings('topic', event.target.value)}
+                  className="mt-1 w-full cursor-pointer rounded border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+                >
+                  <option value="dsa">DSA (Code)</option>
+                  <option value="system-design">System Design</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-[10px] font-bold uppercase text-slate-500">Difficulty</span>
+                <select
+                  value={settings.difficulty}
+                  onChange={(event) => handleUpdateSettings('difficulty', event.target.value)}
+                  className="mt-1 w-full cursor-pointer rounded border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+                >
+                  <option value="easy">Easy</option>
+                  <option value="medium">Medium</option>
+                  <option value="hard">Hard</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-[10px] font-bold uppercase text-slate-500">Rounds</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="5"
+                  value={settings.rounds}
+                  onChange={(event) => handleUpdateSettings('rounds', Number.parseInt(event.target.value, 10))}
+                  className="mt-1 w-full rounded border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-[10px] font-bold uppercase text-slate-500">Build Time (Sec)</span>
+                <input
+                  type="number"
+                  min="30"
+                  max="600"
+                  step="30"
+                  value={settings.codeTimeSec}
+                  onChange={(event) => handleUpdateSettings('codeTimeSec', Number.parseInt(event.target.value, 10))}
+                  className="mt-1 w-full rounded border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-[10px] font-bold uppercase text-slate-500">Pitch Time (Sec)</span>
+                <input
+                  type="number"
+                  min="30"
+                  max="300"
+                  step="30"
+                  value={settings.explainTimeSec}
+                  onChange={(event) => handleUpdateSettings('explainTimeSec', Number.parseInt(event.target.value, 10))}
+                  className="mt-1 w-full rounded border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+                />
+              </label>
+            </aside>
+          )}
         </div>
 
         <RoomChat
