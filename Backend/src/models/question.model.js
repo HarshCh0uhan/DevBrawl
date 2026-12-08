@@ -62,7 +62,7 @@ const questionSchema = new mongoose.Schema(
       default: "claude",
     },
     source: {
-      provider: { type: String, enum: ["algoblazer", "ai"], default: "ai" },
+      provider: { type: String, enum: ["ai", "algoblazer"], default: "ai" },
       slug: { type: String, default: null },
       url: { type: String, default: null },
     },

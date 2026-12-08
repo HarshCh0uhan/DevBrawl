@@ -13,8 +13,8 @@ const server = createServer(app);
 const io = initializeSocket(server);
 
 connectDB()
-  .then(() => {
-    refreshCatalog().catch((err) => console.error("[algoblazer] initial refresh failed:", err.message));
+  .then(async () => {
+    await refreshCatalog().catch((err) => console.error("[algoblazer] initial refresh failed:", err.message));
     setInterval(() => refreshCatalog().catch((err) => {
       console.error("[algoblazer] daily refresh failed:", err.message);
     }), 24 * 60 * 60 * 1000).unref();
