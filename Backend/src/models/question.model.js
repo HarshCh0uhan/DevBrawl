@@ -50,8 +50,11 @@ const questionSchema = new mongoose.Schema(
     testCases: {
       type: [testCaseSchema],
       validate: {
-        validator: (arr) => arr.length >= 2,
-        message: "A question must have at least 2 test cases",
+        validator: function (arr) {
+          if (this.topic === "system-design" && arr.length === 0) return true;
+          return arr.length >= 2;
+        },
+        message: "A coding question must have at least 2 test cases",
       },
     },
 
