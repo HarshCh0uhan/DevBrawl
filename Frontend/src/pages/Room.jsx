@@ -789,62 +789,120 @@ export default function Room() {
 
   if (matchState === 'waiting') {
     const allReady = participants.length > 0 && participants.every((participant) => participant.isReady);
+    const maxPlayers = Number(settings.maxPlayers) || 4;
+    const emptySlots = Math.max(0, maxPlayers - participants.length);
+
+    const handleCopyCode = () => {
+      navigator.clipboard.writeText(inviteCode);
+    };
 
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-slate-950 p-8 font-mono text-slate-200">
-        <div className="flex w-full max-w-5xl flex-col gap-8 md:flex-row">
+      <div className="flex min-h-screen flex-col items-center bg-slate-950 p-8 font-mono text-slate-200">
+        <div className="flex w-full max-w-6xl flex-col items-start gap-8 lg:flex-row">
           <div className="flex-1 space-y-6">
-            <header className="text-center md:text-left">
-              <p className="mb-2 text-xs uppercase tracking-widest text-slate-500">
-                DevBrawl · {settings.topic.toUpperCase()} · {settings.difficulty.toUpperCase()}
-              </p>
-              <h1 className="text-3xl font-black uppercase text-white">Lobby: {roomCode}</h1>
-              <p className="mt-1 text-xs text-slate-500">Waiting for players to ready up...</p>
-            </header>
-
-            <section className="rounded-xl border-2 border-slate-800 bg-slate-900 p-6 shadow-xl">
-              <h2 className="mb-4 border-b border-slate-800 pb-2 text-sm font-black uppercase tracking-widest text-slate-400">
-                Players ({participants.length} / {settings.maxPlayers})
-              </h2>
-              <div className="space-y-2">
-                {participants.map((participant) => (
-                  <div key={participant.userId} className="flex items-center justify-between rounded border border-slate-800 bg-slate-950 p-3">
-                    <span className="text-sm font-bold text-white">
-                      {participant.username}
-                      {String(participant.userId) === String(hostId) && (
-                        <span className="ml-2 text-xs text-amber-500">HOST</span>
-                      )}
-                    </span>
-                    <span className={`text-xs font-black uppercase ${participant.isReady ? 'text-emerald-400' : 'text-slate-500'}`}>
-                      {participant.isReady ? '✅ Ready' : '⏳ Waiting'}
-                    </span>
-                  </div>
-                ))}
-                {participants.length === 0 && (
-                  <p className="py-4 text-center text-xs text-slate-600">Joining room...</p>
-                )}
+            <div className="mb-6 flex flex-col justify-between gap-4 border-b-4 border-slate-950 pb-4 sm:flex-row sm:items-center">
+              <div className="text-left">
+                <p className="mb-2 text-xxs font-black uppercase tracking-widest text-slate-500">
+                  DevBrawl · {settings.topic.toUpperCase()} · {settings.difficulty.toUpperCase()}
+                </p>
+                <div className="text-xxs font-black uppercase tracking-widest text-slate-500">SESSION_NODE</div>
+                <h1 className="text-xl font-black uppercase tracking-tight text-white">Match Lobby</h1>
+                <p className="mt-1 text-xs text-slate-500">Waiting for players to ready up...</p>
               </div>
-            </section>
+              <div className="flex items-center rounded-lg border-2 border-slate-800 bg-slate-950 px-4 py-2 shadow-inner">
+                <div className="mr-6 text-left">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">ROOM CODE</span>
+                  <span className="font-mono text-xl font-black tracking-widest text-emerald-400">{inviteCode}</span>
+                </div>
+                <button onClick={handleCopyCode} className="cursor-pointer rounded border-2 border-slate-700 bg-slate-800 px-3 py-1 text-xs font-black uppercase text-slate-200 transition hover:bg-slate-700">
+                  Copy
+                </button>
+              </div>
+            </div>
 
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <button
-                onClick={toggleReady}
-                className={`flex-1 rounded py-3 font-black uppercase tracking-widest transition ${isReady ? 'bg-slate-800 text-slate-400' : 'bg-emerald-600 text-white hover:bg-emerald-500'}`}
-              >
-                {isReady ? 'Unready' : 'Ready Up'}
-              </button>
-              {isHost && (
+            <div className="mb-3 flex items-center justify-between px-1 text-xs font-bold uppercase tracking-wider text-slate-400">
+              <span>Players: {participants.length} / {maxPlayers}</span>
+              <span className="text-blue-400">ready For Battle Folks🔥</span>
+            </div>
+
+            <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {participants.map((player) => {
+                const playerIsHost = String(player.userId) === String(hostId)
+                  || String(player.userId) === String(participants[0]?.userId);
+
+                return (
+                  <div key={player.userId} className={`flex items-center justify-between rounded-lg border-4 border-slate-950 p-3 shadow-md transition ${
+                    playerIsHost ? 'bg-amber-500 text-slate-950' : 'bg-emerald-600 text-white'
+                  }`}>
+                    <div className="flex items-center gap-3 text-left">
+                      <div className={`h-10 w-10 shrink-0 overflow-hidden rounded-full border-2 border-slate-950 ${
+                        playerIsHost ? 'bg-amber-600' : 'bg-emerald-700'
+                      }`}>
+                        <img src={`https://api.dicebear.com/7.x/bottts/svg?seed=${player.username}`} alt="avatar" className="h-full w-full object-cover" />
+                      </div>
+                      <div>
+                        <div className="max-w-[140px] truncate text-sm font-black uppercase">{player.username}</div>
+                        <div className={`text-[10px] font-bold uppercase tracking-wide ${
+                          playerIsHost ? 'text-amber-950' : 'text-emerald-200'
+                        }`}>
+                          {playerIsHost ? 'Lobby Host' : (player.isReady ? 'Ready to Brawl' : 'Waiting...')}
+                        </div>
+                      </div>
+                    </div>
+                    {playerIsHost ? (
+                      <span className="rounded border border-amber-600 bg-amber-600/30 px-2 py-0.5 text-xs font-black uppercase tracking-widest text-amber-950">Host</span>
+                    ) : (
+                      <div className={`flex h-6 w-6 items-center justify-center rounded-full border-2 border-slate-950 text-xs font-black text-white ${
+                        player.isReady ? 'bg-emerald-500' : 'bg-red-600'
+                      }`}>
+                        {player.isReady ? '✓' : '✕'}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {Array.from({ length: emptySlots }).map((_, index) => (
+                <div key={`empty-${index}`} className="flex items-center justify-between rounded-lg border-4 border-dashed border-slate-800 bg-slate-950/40 p-3 text-slate-600">
+                  <div className="flex items-center gap-3 text-left">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-dashed border-slate-800 text-xl font-black text-slate-700">?</div>
+                    <div>
+                      <div className="text-sm font-bold uppercase tracking-wider text-slate-700">Open Slot</div>
+                      <div className="text-[10px] font-bold uppercase text-slate-800">Awaiting Connection...</div>
+                    </div>
+                  </div>
+                  <button onClick={handleCopyCode} className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border-2 border-slate-950 bg-slate-800 text-md font-black text-slate-400 transition hover:bg-slate-700 hover:text-white">+</button>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-4 flex gap-4 border-t-4 border-slate-950 pt-4">
+              {isHost ? (
                 <button
                   onClick={startMatch}
                   disabled={!allReady || participants.length < 2}
-                  className={`flex-1 rounded py-3 font-black uppercase tracking-widest text-white shadow-lg ${allReady && participants.length >= 2 ? 'bg-blue-600 hover:bg-blue-500' : 'cursor-not-allowed bg-slate-800 text-slate-500'}`}
+                  className={`flex-1 rounded-lg border-4 border-slate-950 py-3 text-sm font-black uppercase tracking-widest text-white shadow-md transition ${
+                    allReady && participants.length >= 2
+                      ? 'transform cursor-pointer bg-blue-600 hover:bg-blue-500 active:scale-98'
+                      : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                  }`}
                 >
-                  Start Match
+                  Launch Workspace Session ⚔️
+                </button>
+              ) : (
+                <button
+                  onClick={toggleReady}
+                  className={`flex-1 rounded-lg border-4 border-slate-950 py-3 text-sm font-black uppercase tracking-widest shadow-md transition ${
+                    isReady
+                      ? 'bg-slate-800 text-slate-400'
+                      : 'transform cursor-pointer bg-emerald-600 text-white hover:bg-emerald-500 active:scale-98'
+                  }`}
+                >
+                  {isReady ? 'Unready' : 'Ready Up'}
                 </button>
               )}
               <button
-                onClick={handleLeave}
-                className="rounded border border-slate-700 px-4 py-3 text-xs font-black uppercase tracking-wider text-slate-400 hover:border-red-900 hover:text-red-400"
+                onClick={() => navigate('/dashboard')}
+                className="cursor-pointer rounded-lg border-4 border-slate-950 bg-slate-950 px-6 py-3 text-sm font-black uppercase tracking-widest text-slate-400 shadow-md transition hover:bg-red-950 hover:text-red-400"
               >
                 Leave
               </button>
