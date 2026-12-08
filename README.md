@@ -21,7 +21,7 @@ DevBrawl is a real-time multiplayer game where developers compete in DSA and Sys
 ## Question Source
 - DSA questions are selected randomly from the public AlgoBlazer sitemap and fetched from its problem API; the catalog is refreshed at boot and daily.
 - AlgoBlazer allows 60 requests per minute. The backend uses a process-local token bucket, and problem details are fetched lazily rather than during catalog refresh.
-- AlgoBlazer supplies sample cases only. These cases are visible (`isHidden: false`), so they do not provide hidden anti-cheat coverage. AI question generation remains a fallback only when the catalog is empty.
+- AlgoBlazer supplies sample cases only. These cases are visible (`isHidden: false`), so they do not provide hidden anti-cheat coverage. AI question generation is the fallback if AlgoBlazer cannot supply a question.
 - Round 1 coding and System Design phase 1 are simultaneous, with a server-authoritative 30-minute deadline; explanations and judging remain sequential per player.
 
 ## 🚀 Running Locally
