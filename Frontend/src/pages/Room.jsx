@@ -788,72 +788,79 @@ export default function Room() {
   }
 
   if (matchState === 'waiting') {
-    const allReady = participants.length > 0 && participants.every((participant) => participant.isReady);
     const maxPlayers = Number(settings.maxPlayers) || 4;
-    const emptySlots = Math.max(0, maxPlayers - participants.length);
 
     const handleCopyCode = () => {
       navigator.clipboard.writeText(inviteCode);
     };
 
     return (
-      <div className="flex min-h-screen flex-col items-center bg-slate-950 p-8 font-mono text-slate-200">
-        <div className="flex w-full max-w-6xl flex-col items-start gap-8 lg:flex-row">
-          <div className="flex-1 space-y-6">
-            <div className="mb-6 flex flex-col justify-between gap-4 border-b-4 border-slate-950 pb-4 sm:flex-row sm:items-center">
+      <div className="min-h-screen bg-slate-950 text-slate-200 font-mono p-8 flex flex-col items-center">
+        <div className="max-w-6xl w-full flex flex-col lg:flex-row gap-8 items-start">
+          <div className="flex-1 w-full">
+            <div className="w-full bg-slate-900 border-4 border-slate-950 rounded-xl p-6 shadow-2xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b-4 border-slate-950 pb-4 mb-6 gap-4">
               <div className="text-left">
-                <p className="mb-2 text-xxs font-black uppercase tracking-widest text-slate-500">
-                  DevBrawl · {settings.topic.toUpperCase()} · {settings.difficulty.toUpperCase()}
-                </p>
                 <div className="text-xxs font-black uppercase tracking-widest text-slate-500">SESSION_NODE</div>
-                <h1 className="text-xl font-black uppercase tracking-tight text-white">Match Lobby</h1>
-                <p className="mt-1 text-xs text-slate-500">Waiting for players to ready up...</p>
+                <h2 className="text-xl font-black text-white uppercase tracking-tight">Match Lobby</h2>
               </div>
-              <div className="flex items-center rounded-lg border-2 border-slate-800 bg-slate-950 px-4 py-2 shadow-inner">
+              <div className="flex items-center bg-slate-950 px-4 py-2 border-2 border-slate-800 rounded-lg shadow-inner">
                 <div className="mr-6 text-left">
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">ROOM CODE</span>
-                  <span className="font-mono text-xl font-black tracking-widest text-emerald-400">{inviteCode}</span>
+                  <span className="text-xl font-mono font-black tracking-widest text-emerald-400">{inviteCode}</span>
                 </div>
-                <button onClick={handleCopyCode} className="cursor-pointer rounded border-2 border-slate-700 bg-slate-800 px-3 py-1 text-xs font-black uppercase text-slate-200 transition hover:bg-slate-700">
+                <button
+                  onClick={handleCopyCode}
+                  className="px-3 py-1 text-xs font-black bg-slate-800 hover:bg-slate-700 text-slate-200 rounded border-2 border-slate-700 transition cursor-pointer uppercase"
+                >
                   Copy
                 </button>
               </div>
             </div>
 
-            <div className="mb-3 flex items-center justify-between px-1 text-xs font-bold uppercase tracking-wider text-slate-400">
+            <div className="mb-3 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
               <span>Players: {participants.length} / {maxPlayers}</span>
               <span className="text-blue-400">ready For Battle Folks🔥</span>
             </div>
 
-            <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
               {participants.map((player) => {
-                const playerIsHost = String(player.userId) === String(hostId)
-                  || String(player.userId) === String(participants[0]?.userId);
+                const playerIsHost = String(player.userId) === String(hostId);
 
                 return (
-                  <div key={player.userId} className={`flex items-center justify-between rounded-lg border-4 border-slate-950 p-3 shadow-md transition ${
+                  <div
+                    key={player.userId}
+                    className={`flex items-center justify-between p-3 rounded-lg border-4 border-slate-950 shadow-md transform transition ${
                     playerIsHost ? 'bg-amber-500 text-slate-950' : 'bg-emerald-600 text-white'
                   }`}>
                     <div className="flex items-center gap-3 text-left">
-                      <div className={`h-10 w-10 shrink-0 overflow-hidden rounded-full border-2 border-slate-950 ${
+                      <div className={`h-10 w-10 rounded-full border-2 border-slate-950 flex items-center justify-center text-lg overflow-hidden shrink-0 ${
                         playerIsHost ? 'bg-amber-600' : 'bg-emerald-700'
                       }`}>
-                        <img src={`https://api.dicebear.com/7.x/bottts/svg?seed=${player.username}`} alt="avatar" className="h-full w-full object-cover" />
+                        <img
+                          src={`https://api.dicebear.com/7.x/bottts/svg?seed=${player.username}`}
+                          alt="avatar"
+                          className="w-full h-full object-cover"
+                        />
                       </div>
                       <div>
-                        <div className="max-w-[140px] truncate text-sm font-black uppercase">{player.username}</div>
+                        <div className="font-black text-sm uppercase truncate max-w-[140px]">
+                          {player.username}
+                        </div>
                         <div className={`text-[10px] font-bold uppercase tracking-wide ${
                           playerIsHost ? 'text-amber-950' : 'text-emerald-200'
                         }`}>
-                          {playerIsHost ? 'Lobby Host' : (player.isReady ? 'Ready to Brawl' : 'Waiting...')}
+                          {playerIsHost ? 'Lobby Host' : player.isReady ? 'Ready to Brawl' : 'Not Ready'}
                         </div>
                       </div>
                     </div>
                     {playerIsHost ? (
-                      <span className="rounded border border-amber-600 bg-amber-600/30 px-2 py-0.5 text-xs font-black uppercase tracking-widest text-amber-950">Host</span>
+                      <span className="text-xs font-black tracking-widest bg-amber-600/30 px-2 py-0.5 rounded border border-amber-600 text-amber-950 uppercase">
+                        Host
+                      </span>
                     ) : (
-                      <div className={`flex h-6 w-6 items-center justify-center rounded-full border-2 border-slate-950 text-xs font-black text-white ${
-                        player.isReady ? 'bg-emerald-500' : 'bg-red-600'
+                      <div className={`h-6 w-6 rounded-full border-2 border-slate-950 flex items-center justify-center font-black text-xs shadow-sm select-none ${
+                        player.isReady ? 'bg-emerald-400 text-slate-950' : 'bg-red-600 text-white'
                       }`}>
                         {player.isReady ? '✓' : '✕'}
                       </div>
@@ -861,51 +868,51 @@ export default function Room() {
                   </div>
                 );
               })}
-              {Array.from({ length: emptySlots }).map((_, index) => (
-                <div key={`empty-${index}`} className="flex items-center justify-between rounded-lg border-4 border-dashed border-slate-800 bg-slate-950/40 p-3 text-slate-600">
+              {Array.from({ length: Math.max(0, maxPlayers - participants.length) }).map((_, index) => (
+                <div
+                  key={`empty-${index}`}
+                  className="flex items-center justify-between p-3 rounded-lg border-4 border-dashed border-slate-800 bg-slate-950/40 text-slate-600 select-none"
+                >
                   <div className="flex items-center gap-3 text-left">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-dashed border-slate-800 text-xl font-black text-slate-700">?</div>
+                    <div className="h-10 w-10 rounded-full border-2 border-dashed border-slate-800 flex items-center justify-center text-slate-700 text-xl font-black">
+                      ?
+                    </div>
                     <div>
-                      <div className="text-sm font-bold uppercase tracking-wider text-slate-700">Open Slot</div>
+                      <div className="font-bold text-sm uppercase tracking-wider text-slate-700">Open Slot</div>
                       <div className="text-[10px] font-bold uppercase text-slate-800">Awaiting Connection...</div>
                     </div>
                   </div>
-                  <button onClick={handleCopyCode} className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border-2 border-slate-950 bg-slate-800 text-md font-black text-slate-400 transition hover:bg-slate-700 hover:text-white">+</button>
+                  <button
+                    onClick={handleCopyCode}
+                    className="h-6 w-6 rounded-full bg-slate-800 border-2 border-slate-950 flex items-center justify-center text-slate-400 font-black text-md hover:bg-slate-700 hover:text-white transition cursor-pointer"
+                  >
+                    +
+                  </button>
                 </div>
               ))}
             </div>
 
-            <div className="mt-4 flex gap-4 border-t-4 border-slate-950 pt-4">
+            <div className="border-t-4 border-slate-950 pt-4 mt-4 space-y-3">
               {isHost ? (
                 <button
                   onClick={startMatch}
-                  disabled={!allReady || participants.length < 2}
-                  className={`flex-1 rounded-lg border-4 border-slate-950 py-3 text-sm font-black uppercase tracking-widest text-white shadow-md transition ${
-                    allReady && participants.length >= 2
-                      ? 'transform cursor-pointer bg-blue-600 hover:bg-blue-500 active:scale-98'
-                      : 'cursor-not-allowed bg-slate-800 text-slate-500'
-                  }`}
+                  className="w-full rounded-lg border-4 border-slate-950 py-3 text-sm font-black tracking-widest uppercase transition bg-blue-600 hover:bg-blue-500 text-white cursor-pointer shadow-md"
                 >
                   Launch Workspace Session ⚔️
                 </button>
               ) : (
                 <button
                   onClick={toggleReady}
-                  className={`flex-1 rounded-lg border-4 border-slate-950 py-3 text-sm font-black uppercase tracking-widest shadow-md transition ${
+                  className={`w-full rounded-lg border-4 border-slate-950 py-3 text-sm font-black tracking-widest uppercase transition ${
                     isReady
-                      ? 'bg-slate-800 text-slate-400'
-                      : 'transform cursor-pointer bg-emerald-600 text-white hover:bg-emerald-500 active:scale-98'
+                      ? 'bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer'
+                      : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
                   }`}
                 >
-                  {isReady ? 'Unready' : 'Ready Up'}
+                  {isReady ? '✓ Ready — Click to Unready' : 'Ready Up'}
                 </button>
               )}
-              <button
-                onClick={() => navigate('/dashboard')}
-                className="cursor-pointer rounded-lg border-4 border-slate-950 bg-slate-950 px-6 py-3 text-sm font-black uppercase tracking-widest text-slate-400 shadow-md transition hover:bg-red-950 hover:text-red-400"
-              >
-                Leave
-              </button>
+            </div>
             </div>
           </div>
 
