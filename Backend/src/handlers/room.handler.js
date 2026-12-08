@@ -2,7 +2,6 @@ import { createRoomInternal, joinRoomInternal } from "../controllers/room.contro
 import { Room } from "../models/room.model.js";
 import { beginBuildPhase } from "./game.handler.js";
 import { cancelPendingLeave, hasLiveSocket, removeUserFromRoom } from "../utils/presence.js";
-import bcrypt from "bcryptjs";
 
 const ALLOWED_TOPICS = ["dsa", "system-design"];
 const ALLOWED_DIFFICULTIES = ["easy", "medium", "hard"];
@@ -10,7 +9,6 @@ const ALLOWED_DIFFICULTIES = ["easy", "medium", "hard"];
 const toClientRoom = (room) => {
   const obj = typeof room.toJSON === "function" ? room.toJSON() : { ...room };
   delete obj.lastSummary;
-  delete obj.password;
   // Build-phase questions and submissions are private per player. They must
   // never be included in a shared room payload; use request-build-state instead.
   delete obj.roundQuestions;
@@ -46,7 +44,7 @@ export const registerRoomHandlers = (io, socket) => {
     const data = typeof payload === "string" ? JSON.parse(payload) : payload;
     try {
       const code = data.inviteCode?.toUpperCase();
-      const room = await Room.findOne({ inviteCode: code }).select("+password");
+      const room = await Room.findOne({ inviteCode: code });
 
       if (!room) return callback?.({ success: false, error: "Room not found" });
 
@@ -55,16 +53,6 @@ export const registerRoomHandlers = (io, socket) => {
         const existingPlayer = room.participants.find(p => p.userId.toString() === socket.user._id.toString());
         if (!existingPlayer) {
           return callback?.({ success: false, error: "Match already in progress. Spectators are not allowed." });
-        }
-      }
-
-      if (room.isPrivate) {
-        if (!data.password) {
-          return callback?.({ success: false, error: "ROOM_PASSWORD_REQUIRED" });
-        }
-        const isMatch = room.password && await bcrypt.compare(data.password, room.password);
-        if (!isMatch) {
-          return callback?.({ success: false, error: "Invalid room password" });
         }
       }
 

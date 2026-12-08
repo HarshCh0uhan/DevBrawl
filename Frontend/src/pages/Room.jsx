@@ -12,6 +12,8 @@ import JudgingOverlay from '../components/JudgingOverlay';
 import ArenaLeaderboard from '../components/leaderBoard';
 import VoiceCall from '../components/VoiceCall';
 import { JUDGE0_LANGUAGES } from '../constants/languages';
+import api from '../utils/axios';
+import { formatTime } from '../utils/time';
 
 const parseCanvasElements = (canvas) => {
   try {
@@ -153,6 +155,8 @@ function RoomChat({ open, onToggle, messages, input, onInputChange, onSend }) {
 export default function Room() {
   const { inviteCode } = useParams();
   const navigate = useNavigate();
+  const [isVerified, setIsVerified] = useState(false);
+  const [verifying, setVerifying] = useState(true);
   const user = useAuthStore((state) => state.user);
   const store = useRoomStore();
 
@@ -161,6 +165,7 @@ export default function Room() {
   const [matchState, setMatchState] = useState('waiting');
   const [myQuestion, setMyQuestion] = useState(null);
   const [buildTimeLeft, setBuildTimeLeft] = useState(0);
+  const [explainTimeLeft, setExplainTimeLeft] = useState(0);
   const [hasSubmittedBuild, setHasSubmittedBuild] = useState(false);
   const [pitchData, setPitchData] = useState(null);
   const [pitchResults, setPitchResults] = useState(null);
@@ -174,14 +179,9 @@ export default function Room() {
   const [messages, setMessages] = useState([]);
   const [chatInput, setChatInput] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
-  const [needsPassword, setNeedsPassword] = useState(false);
-  const [passwordError, setPasswordError] = useState('');
-  const [roomPassword, setRoomPassword] = useState('');
 
   const editorRef = useRef(null);
   const canvasRef = useRef(null);
-  const roomPasswordRef = useRef('');
-  const joinRoomRef = useRef(null);
   const hasSubmittedRef = useRef(false);
   const noticeTimerRef = useRef(null);
 
@@ -199,6 +199,25 @@ export default function Room() {
   }, [user?._id]);
 
   useEffect(() => {
+    let cancelled = false;
+    const checkAccess = async () => {
+      try {
+        await api.get(`/rooms/${inviteCode}/verify`);
+        if (!cancelled) setIsVerified(true);
+      } catch {
+        if (!cancelled) navigate('/dashboard');
+      } finally {
+        if (!cancelled) setVerifying(false);
+      }
+    };
+    checkAccess();
+    return () => {
+      cancelled = true;
+    };
+  }, [inviteCode, navigate]);
+
+  useEffect(() => {
+    if (!isVerified) return undefined;
     if (!inviteCode) return;
     const roomToken = inviteCode.toUpperCase();
     socket.roomId = roomToken;
@@ -219,6 +238,7 @@ export default function Room() {
         } else if (state.matchState === 'pitch_phase' && state.pitch) {
           setMatchState('pitch_phase');
           setPitchData(state.pitch);
+          setExplainTimeLeft(Number(state.pitch.explainTimeSec) || 0);
           setPitchResults(null);
           setCurrentRound(state.currentRound || 1);
         } else if (state.matchState === 'finished') {
@@ -230,20 +250,12 @@ export default function Room() {
     const joinRoom = () => {
       socket.emit('join-room', {
         inviteCode: roomToken,
-        password: roomPasswordRef.current,
       }, (res) => {
         if (res?.success) {
-          setNeedsPassword(false);
-          setPasswordError('');
           applyRoomSnapshot(res.data);
           store.initRoomSession(res.data);
           requestState();
         } else {
-          if (res?.error === 'ROOM_PASSWORD_REQUIRED' || res?.error === 'Invalid room password') {
-            setNeedsPassword(true);
-            setPasswordError(res.error === 'Invalid room password' ? res.error : '');
-            return;
-          }
           if (res?.error?.toLowerCase().includes('spectator')) {
             alert(res.error);
           }
@@ -251,8 +263,6 @@ export default function Room() {
         }
       });
     };
-    joinRoomRef.current = joinRoom;
-
     if (socket.connected) joinRoom();
     socket.on('connect', joinRoom);
     socket.on('room-started', joinRoom);
@@ -291,6 +301,7 @@ export default function Room() {
     socket.on('pitch-phase-started', (data) => {
       setMatchState('pitch_phase');
       setPitchData(data);
+      setExplainTimeLeft(Number(data.explainTimeSec) || 0);
       setPitchResults(null);
       setSubmittedNotice('');
       if (data.currentRound) setCurrentRound(data.currentRound);
@@ -346,6 +357,8 @@ export default function Room() {
       }
     });
 
+    if (!socket.connected) socket.connect();
+
     return () => {
       if (socket.connected) socket.emit('leave-room', { inviteCode: roomToken });
 
@@ -363,20 +376,20 @@ export default function Room() {
       socket.off('room-updated');
 
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-      joinRoomRef.current = null;
       store.clearRoomStore();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inviteCode, navigate]);
+  }, [inviteCode, isVerified, navigate]);
 
   useEffect(() => {
+    if (!isVerified) return undefined;
     const handleReceiveMessage = (message) => {
       setMessages((previous) => [...previous, message]);
     };
 
     socket.on('receive-message', handleReceiveMessage);
     return () => socket.off('receive-message', handleReceiveMessage);
-  }, []);
+  }, [isVerified]);
 
   const handleSubmitBuild = useCallback((isAuto = false) => {
     if (matchState !== 'build_phase' || hasSubmittedRef.current) return;
@@ -413,6 +426,14 @@ export default function Room() {
 
     return () => clearTimeout(timer);
   }, [matchState, buildTimeLeft, hasSubmittedBuild, handleSubmitBuild]);
+
+  useEffect(() => {
+    if (matchState !== 'pitch_phase' || explainTimeLeft <= 0) return undefined;
+    const timer = setInterval(() => {
+      setExplainTimeLeft((previous) => Math.max(0, previous - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [matchState, explainTimeLeft]);
 
   const handleNextPitch = () => {
     socket.emit('next-pitch', { inviteCode: roomCode }, (res) => {
@@ -457,43 +478,10 @@ export default function Room() {
     .find(([, languageId]) => Number(languageId) === Number(pitchData?.submission?.languageId))?.[0]
     || 'javascript';
 
-  if (needsPassword) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-950 p-4">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            joinRoomRef.current?.();
-          }}
-          className="w-full max-w-sm space-y-4 rounded-lg border border-slate-700 bg-slate-900 p-8"
-        >
-          <h2 className="text-center text-xl font-black text-white">Private Room</h2>
-          <p className="text-center text-xs text-slate-400">
-            This room requires a password to enter.
-          </p>
-          <input
-            type="password"
-            placeholder="Password"
-            value={roomPassword}
-            onChange={(event) => {
-              setRoomPassword(event.target.value);
-              roomPasswordRef.current = event.target.value;
-              setPasswordError('');
-            }}
-            autoFocus
-            className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-          />
-          {passwordError && <p className="text-xs text-red-400">{passwordError}</p>}
-          <button
-            type="submit"
-            className="w-full rounded bg-blue-600 py-2 font-bold text-white hover:bg-blue-500"
-          >
-            Enter Room
-          </button>
-        </form>
-      </div>
-    );
+  if (verifying) {
+    return <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center font-mono">Verifying Room Access...</div>;
   }
+  if (!isVerified) return null;
 
   if (matchState === 'finished') {
     if (summaryData) {
@@ -551,8 +539,8 @@ export default function Room() {
                 {submittedNotice}
               </span>
             )}
-            <div className={`text-2xl font-black ${buildTimeLeft < 60 ? 'animate-pulse text-red-500' : 'text-amber-500'}`}>
-              {Math.floor(buildTimeLeft / 60)}:{(buildTimeLeft % 60).toString().padStart(2, '0')}
+            <div className={`text-3xl font-mono font-black tracking-widest ${buildTimeLeft < 60 ? 'text-red-500 animate-pulse' : 'text-amber-500'}`}>
+              {formatTime(buildTimeLeft)}
             </div>
             <button
               onClick={() => handleSubmitBuild(false)}
@@ -667,11 +655,14 @@ export default function Room() {
             </h2>
             <p className="mt-1 text-xs text-slate-400">
               <span className="font-black text-amber-400">{pitchData.activeUsername}</span>
-              {' '}is explaining · {pitchData.explainTimeSec}s limit
+              {' '}is explaining
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div className="text-2xl font-mono font-black text-amber-500 tracking-widest">
+              {formatTime(explainTimeLeft)}
+            </div>
             <VoiceCall
               roomName={roomCode}
               matchState={matchState}

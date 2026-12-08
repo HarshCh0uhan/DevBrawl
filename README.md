@@ -5,7 +5,7 @@
 DevBrawl is a real-time multiplayer game where developers compete in DSA and System Design challenges. Participants code or design simultaneously, then explain sequentially while their peers judge and distribute points.
 
 ## 🎮 How it Works
-1. **Matchmaking:** Join a public queue (which starts a match when full) or create a private lobby with friends.
+1. **Matchmaking:** Join a public queue (which starts a match when full) or create a room and share its invite code.
 2. **Lobby Settings:** The host chooses the topic (DSA or System Design), difficulty, rounds, and code/explain timers. Both the Monaco editor and Excalidraw canvas stay available in every mode.
 3. **The Coding Phase:** All participants solve their assigned DSA problem in Monaco Editor or sketch their System Design on the canvas at the same time.
 4. **The Explanation Phase:** The active player's mic unmutes. They explain their logic.
@@ -45,6 +45,6 @@ npm run dev
 
 ## 🛡️ Security
 - JWT access tokens (15m) + refresh tokens (7d) with rotation and reuse detection.
-- Room passwords are bcrypt-hashed.
+- Room routes require an authenticated, participant-bound JWT stored in an httpOnly `roomToken` cookie.
 - Active matches are locked to prevent random joins via URL.
 - Match settings are host-only and can only be changed while the room is waiting.
